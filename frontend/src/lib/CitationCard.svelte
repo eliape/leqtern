@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { IndexSection } from './api'
   import type { CardHover } from './cardHover.svelte'
-  import { type Cite, pagesLabel } from './markdown'
+  import type { Cite } from './markdown'
   import type { Workspace } from './workspace.svelte'
 
   type Props = {
@@ -25,6 +25,18 @@
     const id = docOf(cite)
     return id ? sections[id]?.findLast((s) => s.start_page <= cite.page)?.title : undefined
   }
+
+  /** One line per source: its places together, like "pp. 7–8, 12"; a click goes to the first. */
+  let lines = $derived.by(() => {
+    const bySource = new Map<string, Cite[]>()
+    for (const cite of cites) bySource.set(cite.doc, [...(bySource.get(cite.doc) ?? []), cite])
+    return [...bySource.values()]
+  })
+
+  function pagesOf(places: Cite[]): string {
+    const many = places.length > 1 || places[0].end
+    return (many ? 'pp. ' : 'p. ') + places.map((c) => (c.end ? `${c.page}–${c.end}` : c.page)).join(', ')
+  }
 </script>
 
 {#if hover.spot}
@@ -37,12 +49,12 @@
     onpointerenter={() => hover.keep()}
     onpointerleave={() => hover.leave()}
   >
-    {#each cites as cite, i (i)}
-      {@const id = docOf(cite)}
-      {@const section = sectionOf(cite)}
-      <button type="button" class="cite" onclick={() => onopen(cite)}>
-        <span class="cite-name">{id ? workspace.docName(id) : cite.doc}</span>
-        <span class="cite-where">{pagesLabel(cite)}{section ? ` · ${section}` : ''}</span>
+    {#each lines as places, i (i)}
+      {@const id = docOf(places[0])}
+      {@const section = sectionOf(places[0])}
+      <button type="button" class="cite" onclick={() => onopen(places[0])}>
+        <span class="cite-name">{id ? workspace.docName(id) : places[0].doc}</span>
+        <span class="cite-where">{pagesOf(places)}{section ? ` · ${section}` : ''}</span>
       </button>
     {/each}
   </div>

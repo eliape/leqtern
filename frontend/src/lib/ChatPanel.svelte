@@ -4,7 +4,7 @@
   import { clampWidth, DEFAULT_WIDTH, MIN_WIDTH, readWidth, WIDTH_KEY } from './chatWidth'
   import { contextLabel, type PageContext, type Pick } from './context'
   import Dropdown from './Dropdown.svelte'
-  import { type CitableDocs, type Cite, renderMarkdown, selectedMarkdown } from './markdown'
+  import { BOOK_ICON, type CitableDocs, type Cite, citeLabel, renderMarkdown, selectedMarkdown } from './markdown'
   import { fetchIndexSections, type IndexSection } from './api'
   import { CardHover } from './cardHover.svelte'
   import CitationCard from './CitationCard.svelte'
@@ -16,7 +16,7 @@
   import QuizCard from './QuizCard.svelte'
   import HintDeck from './HintDeck.svelte'
   import { streamFade } from './streamFade'
-  import { ongoing, stepLabel } from './steps'
+  import { ongoing, sourceStep, stepLabel } from './steps'
   import { type Chat, type ChatMessage, chatOf, chatTitle, type Topic, type Workspace } from './workspace.svelte'
 
   type Props = {
@@ -269,7 +269,7 @@
   }
 
   function onCitationClick(event: MouseEvent) {
-    const citation = (event.target as Element).closest<HTMLElement>('a.citation')
+    const citation = (event.target as Element).closest<HTMLElement>('.citation')
     if (!citation || !topic) return
     event.preventDefault()
     openCite({ doc: citation.dataset.doc!, page: Number(citation.dataset.page) })
@@ -282,7 +282,7 @@
   const fetchingSections = new Set<string>()
 
   function citeIcon(event: Event): HTMLElement | null {
-    return (event.target as Element | null)?.closest?.<HTMLElement>('a.cite-icon') ?? null
+    return (event.target as Element | null)?.closest?.<HTMLElement>('.cite-icon') ?? null
   }
 
   function showCites(icon: HTMLElement) {
@@ -466,7 +466,22 @@
               <ul class="steps" aria-label="Looked up">
                 {#each message.steps as step, i (i)}
                   {@const running = message.status === 'streaming' && i === message.steps.length - 1}
-                  <li><span class:thinking={running && ongoing(step)}>{stepLabel(step, running)}</span></li>
+                  {@const source = sourceStep(step, docNames)}
+                  {#if source}
+                    {@const id = topic.docIds.find((d) => workspace.docs[d]?.name === source.doc)}
+                    <li>
+                      {source.verb} {id ? workspace.docName(id) : source.doc}{#if source.cites?.length}<button
+                          type="button"
+                          class="citation cite-icon"
+                          data-doc={source.doc}
+                          data-page={source.cites[0].page}
+                          data-cites={JSON.stringify(source.cites)}
+                          aria-label={source.cites.map((c) => citeLabel(c)).join('; ')}>{@html BOOK_ICON}</button
+                        >{/if}
+                    </li>
+                  {:else}
+                    <li><span class:thinking={running && ongoing(step)}>{stepLabel(step, running)}</span></li>
+                  {/if}
                 {/each}
               </ul>
             {/if}
@@ -927,10 +942,14 @@
     text-decoration-style: solid;
   }
   /* A citation in parentheses is a small book icon after the claim; its card names the source. */
-  .markdown :global(.cite-icon) {
+  .messages :global(.cite-icon) {
+    border: none;
+    background: none;
+    font: inherit;
+    cursor: pointer;
     position: relative;
     display: inline-block;
-    margin-left: 0.1em;
+    margin-left: 0.2em;
     padding: 0 0.1em;
     border-radius: 0.25em;
     color: var(--muted);
@@ -938,18 +957,21 @@
     line-height: 1;
     vertical-align: -0.1em;
   }
-  .markdown :global(.cite-icon:hover),
-  .markdown :global(.cite-icon:focus-visible) {
+  .messages :global(.cite-icon:hover),
+  .messages :global(.cite-icon:focus-visible) {
     color: var(--accent);
     background: var(--hover);
   }
-  .markdown :global(.cite-book) {
+  .messages :global(.cite-book) {
     width: 0.95em;
     height: 0.95em;
     fill: none;
     stroke: currentColor;
     stroke-width: 1.4;
     stroke-linejoin: round;
+  }
+  .markdown :global(.cite-keep) {
+    white-space: nowrap;
   }
   /* The citation's text, hidden but kept for copying. */
   .markdown :global(.cite-copy) {
