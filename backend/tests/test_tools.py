@@ -110,6 +110,33 @@ async def test_reads_text_pages_as_text_and_scanned_pages_as_images(topic) -> No
     assert topic.pages_read == [("D2", 4), ("D2", 5), ("D2", 4)]
 
 
+async def test_says_when_a_text_page_leaves_out_figures_or_drawings(tmp_path) -> None:
+    library = Library(tmp_path)
+    pages = [filler(f"circuits {n}") for n in range(1, 4)]
+    doc = await library.add(make_pdf(pages, drawn={2}), "circuits.pdf")
+    index = DocIndex(
+        doc_id=doc.id,
+        page_count=3,
+        labels=[None] * 3,
+        complete=True,
+        entries=[
+            Entry(kind="figure", name="Figure 1.3", description="an RC circuit", pages=[3]),
+            Entry(kind="term", name="capacitor", description="stores charge", pages=[1, 3]),
+        ],
+    )
+    toolbox = Toolbox(library, [TopicDoc("D1", doc, index, {"status": "ready"})])
+    first, drawn, named = await toolbox.run("read_pages", {"doc": "D1", "pages": [1, 2, 3]})
+    assert "[" not in first["text"]
+    assert drawn["text"].endswith(
+        "[This page has pictures or drawings, which the text above leaves out or garbles. If "
+        "they matter, read it again with images.]"
+    )
+    assert "[This page has Figure 1.3, which" in named["text"]
+    # Pages read as images need no note.
+    images = await toolbox.run("read_pages", {"doc": "D1", "pages": [2], "images": True})
+    assert all("leaves out" not in b.get("text", "") for b in images)
+
+
 async def test_tells_the_model_what_went_wrong(topic) -> None:
     with pytest.raises(ToolError, match="no document 'D9'.*D1 \\(slides.pdf\\)"):
         await topic.run("read_pages", {"doc": "D9", "pages": [1]})
