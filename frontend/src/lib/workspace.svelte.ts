@@ -490,11 +490,33 @@ export class Workspace {
       if (docId in this.docs) {
         const message = error instanceof Error ? error.message : String(error)
         this.indexing[docId] = { ...this.indexing[docId], status: 'error', error: message }
+        // A PDF the backend never got isn't saved with the topic, so it would be gone after a
+        // reload: try the upload again a few times while the tab still has the file.
+        if (!known) this.retryUploadLater(docId, api)
       }
     } finally {
       delete this.uploads[docId]
       this.following.delete(docId)
     }
+  }
+
+  /** Waits before each automatic retry of a failed upload. */
+  static UPLOAD_RETRY_MS = [3_000, 10_000, 30_000]
+  private uploadRetries = new Map<string, number>()
+
+  private retryUploadLater(docId: string, api: IndexApi) {
+    const tries = this.uploadRetries.get(docId) ?? 0
+    const wait = Workspace.UPLOAD_RETRY_MS[tries]
+    if (wait === undefined) return
+    this.uploadRetries.set(docId, tries + 1)
+    setTimeout(() => {
+      if (docId in this.docs && this.isUnsaved(docId)) void this.index(docId, api)
+    }, wait)
+  }
+
+  /** Whether a tab's PDF never reached the backend, so it won't be kept after a reload. */
+  isUnsaved(docId: string): boolean {
+    return docId in this.docs && !this.indexing[docId]?.serverId && this.indexing[docId]?.status === 'error'
   }
 
   /**
@@ -514,6 +536,11 @@ export class Workspace {
 
   /** Index a PDF again after indexing failed, and follow it. */
   async retryIndex(docId: string, api: IndexApi = realIndexApi): Promise<void> {
+    // One that never got uploaded is uploaded again.
+    if (this.isUnsaved(docId)) {
+      this.uploadRetries.delete(docId)
+      return this.index(docId, api)
+    }
     const serverId = this.indexing[docId]?.serverId
     if (!serverId || this.indexing[docId]?.status !== 'error' || !api.retry) return
     this.indexing[docId] = { ...this.indexing[docId], status: 'queued', error: undefined }
@@ -550,6 +577,17 @@ export class Workspace {
     } finally {
       this.fetching.delete(docId)
     }
+  }
+
+  /**
+   * Give back the memory of a PDF that isn't on show, when the backend has it to fetch again
+   * (see loadPdf). One not uploaded yet keeps its bytes: they are its only copy.
+   */
+  dropPdf(docId: string) {
+    const doc = this.docs[docId]
+    if (!doc?.data || !this.indexing[docId]?.serverId || docId in this.uploads) return
+    const { data: _data, ...rest } = doc
+    this.docs = { ...this.docs, [docId]: rest }
   }
 
   /** A PDF that could not be opened: show why in its tab, keeping it in its topic. */
@@ -1281,7 +1319,7 @@ function isSavedWorkspace(value: unknown): value is SavedWorkspace {
 }
 
 /**
- * A message as saved: its spot without the page image and text, which only a new question sends.
+ * A message as saved: its spot without the page image, text and thumbnail, which only a new question needs.
  * An answer still arriving is saved without what has arrived (it comes back as stopped), so the
  * workspace is not saved again for every piece of it.
  */
@@ -1292,7 +1330,8 @@ function savedMessage(message: ChatMessage): ChatMessage {
   }
   const { context, openCard: _open, ...rest } = message
   if (!context) return { ...rest }
-  const { pageImage: _image, imagePages: _pages, pageTexts: _texts, ...spot } = context
+  // The chip's thumbnail isn't saved either: a few kilobytes per question add up to megabytes.
+  const { pageImage: _image, imagePages: _pages, pageTexts: _texts, thumbnail: _thumbnail, ...spot } = context
   return { ...rest, context: { ...spot, pageTexts: [] } }
 }
 

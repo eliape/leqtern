@@ -1088,7 +1088,8 @@ describe('Workspace saving', () => {
     expect(json).not.toContain('BIG')
     expect(json).not.toContain('PAGETEXT')
     expect(json).not.toContain('half a question')
-    expect(json).toContain('data:small')
+    // Nor the chip's thumbnail.
+    expect(json).not.toContain('data:small')
   })
 
   it('saves the scope and conventions of a topic and sends them with every question', async () => {
@@ -1184,8 +1185,8 @@ describe('Workspace saving', () => {
     expect(chatOf(back.activeTopic!).messages[0].context).toMatchObject({
       docId: doc.id,
       page: 3,
-      thumbnail: 'data:small',
     })
+    expect(chatOf(back.activeTopic!).messages[0].context?.thumbnail).toBeUndefined()
     expect(topic.id).toBe(back.activeTopicId)
 
     // Indexing is followed by asking the backend, without uploading again.
@@ -1247,6 +1248,51 @@ describe('Workspace saving', () => {
     expect(back.activeTopic?.docIds).toEqual([doc.id])
     expect(back.activeTopic?.activeDocId).toBe(doc.id)
     expect(back.docs[again.id]).toBeUndefined()
+  })
+
+  it('uploads a PDF again after its upload failed, since it is not saved until it is uploaded', async () => {
+    vi.useFakeTimers()
+    try {
+      const ws = new Workspace()
+      const doc = ws.addDoc('notes.pdf', bytes(1))
+      let uploads = 0
+      const api = {
+        upload: async () => {
+          if (++uploads < 3) throw new Error('Backend down')
+          return { id: 'srv', status: 'ready', pages_done: 1, page_count: 1 } as IndexStatus
+        },
+        status: async () => ({ id: 'srv', status: 'ready', pages_done: 1, page_count: 1 }) as IndexStatus,
+      }
+      await ws.index(doc.id, api)
+      expect(ws.isUnsaved(doc.id)).toBe(true)
+      expect(ws.snapshot().topics[0].docs).toEqual([])
+      // Tried again on its own after a moment...
+      await vi.advanceTimersByTimeAsync(Workspace.UPLOAD_RETRY_MS[0])
+      expect(uploads).toBe(2)
+      // ...and by hand from the tab.
+      await ws.retryIndex(doc.id, api)
+      expect(uploads).toBe(3)
+      expect(ws.isUnsaved(doc.id)).toBe(false)
+      expect(ws.snapshot().topics[0].docs).toMatchObject([{ serverId: 'srv' }])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('gives back a PDF\'s bytes only when the backend has a copy', async () => {
+    const ws = new Workspace()
+    const doc = ws.addDoc('notes.pdf', bytes(1))
+    ws.dropPdf(doc.id)
+    expect(ws.docs[doc.id].data).toBeDefined()
+    await ws.index(doc.id, {
+      upload: async () => ({ id: 'srv', status: 'ready', pages_done: 1, page_count: 1 }),
+      status: async () => ({ id: 'srv', status: 'ready', pages_done: 1, page_count: 1 }),
+    })
+    ws.dropPdf(doc.id)
+    expect(ws.docs[doc.id].data).toBeUndefined()
+    ws.pdfApi = async () => bytes(1)
+    await ws.loadPdf(doc.id)
+    expect(ws.docs[doc.id].data).toEqual(bytes(1))
   })
 
   it('tries indexing again when asked after it failed', async () => {

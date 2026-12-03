@@ -315,7 +315,9 @@ describe('App', () => {
     await showTopics()
     await fireEvent.click(screen.getByRole('button', { name: 'Actions for slides' }))
     await fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
-    expect(confirm).toHaveBeenCalledWith('Delete “slides” and close its PDF?')
+    expect(confirm).toHaveBeenCalledWith(
+      'Delete “slides” for good? This deletes its PDF and its flashcards and notes. A PDF that is also in another topic stays there. Archive it instead to keep everything.',
+    )
     expect(screen.queryByRole('tab')).not.toBeInTheDocument()
     expect(screen.getByText('Open a PDF to start reading.')).toBeInTheDocument()
   })
