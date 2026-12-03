@@ -106,6 +106,12 @@
         else if (followChat) openBesideChat(pdfViewer)
         else fitWidth(pdfViewer)
         if (startPage > 1 && startPage <= pdfViewer.pagesCount) pdfViewer.currentPageNumber = startPage
+        // A citation clicked while the PDF was still opening.
+        if (pendingReveal) {
+          const pick = pendingReveal
+          pendingReveal = undefined
+          reveal(pick)
+        }
       })
       eventBus.on('pagechanging', (e: { pageNumber: number }) => (page = e.pageNumber))
       eventBus.on('scalechanging', (e: { scale: number }) => (scale = e.scale))
@@ -506,9 +512,16 @@
     return pdfDocument ? headings(pdfDocument) : Promise.resolve([])
   }
 
-  /** Scroll to a picked spot and flash it. */
+  /** A spot to show once the PDF has opened, asked for before it had. */
+  let pendingReveal: Pick | undefined
+
+  /** Scroll to a picked spot and flash it; before the PDF has opened, once it has. */
   export function reveal(pick: Pick) {
-    if (!viewer || pick.page < 1 || pick.page > viewer.pagesCount) return
+    if (!viewer || !viewer.pagesCount) {
+      pendingReveal = pick
+      return
+    }
+    if (pick.page < 1 || pick.page > viewer.pagesCount) return
     const view = viewer.getPageView(pick.page - 1) as { viewport: { width: number; height: number; convertToPdfPoint(x: number, y: number): number[] } } | undefined
     const spot = pick.box ? { x: pick.box.x, y: pick.box.y } : pick.point
     // Leave some of the page above the spot in view.
