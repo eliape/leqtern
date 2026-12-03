@@ -265,7 +265,8 @@ QUIZ_TOOL: dict[str, Any] = {
     "description": (
         "Show them a quiz to work through (multiple choice, some typed answers), written by "
         "the quiz rules in your "
-        "instructions. Use it when they ask to be quizzed or tested."
+        "instructions. Use it when they ask to be quizzed or tested. Text you write before "
+        "calling it shows above the quiz, e.g. a short explanation to quiz them on."
     ),
     "input_schema": inline_refs(WrittenQuiz.model_json_schema()),
 }
