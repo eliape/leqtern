@@ -6,12 +6,14 @@ export const MODELS = [
 
 export type ModelId = (typeof MODELS)[number]['id']
 
-const KEY = 'doc-digest.model'
+const KEY = 'leqtern.model'
+// Where the pick was kept before the app was renamed; read once if there is nothing newer.
+const OLD_KEY = 'doc-digest.model'
 
 /** The model picked last time in this browser, or the first one. */
 export function savedModel(): ModelId {
   try {
-    const id = localStorage.getItem(KEY)
+    const id = localStorage.getItem(KEY) ?? localStorage.getItem(OLD_KEY)
     return MODELS.find((m) => m.id === id)?.id ?? MODELS[0].id
   } catch {
     return MODELS[0].id

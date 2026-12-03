@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { BackendError, fetchIndexSections, fetchSavedWorkspace, saveWorkspace } from './lib/api'
   import { chatReserve } from './lib/chatWidth'
   import ChatPanel from './lib/ChatPanel.svelte'
@@ -15,7 +15,7 @@
   import { isPdfFile } from './lib/pages'
   import { savedTool, saveTool, type Tool } from './lib/tools'
   import SettingsDialog from './lib/SettingsDialog.svelte'
-  import { savedZoomFollowsChat } from './lib/chatZoom'
+  import { settings } from './lib/settings.svelte'
   import TopicProfileDialog from './lib/TopicProfileDialog.svelte'
   import TopicsSidebar from './lib/TopicsSidebar.svelte'
   import AddSourceMenu from './lib/AddSourceMenu.svelte'
@@ -42,14 +42,18 @@
       const saved = await fetchSavedWorkspace()
       revision = typeof saved.revision === 'number' ? saved.revision : 0
       const docIds = workspace.restore(saved)
-      for (const id of docIds) workspace.index(id)
+      // Archived topics' PDFs are left alone (asking about one resumes its indexing) until the
+      // topic is opened or brought back.
+      for (const id of docIds) if (!workspace.topicOf(id)?.archived) workspace.index(id)
       restored = true
     } catch {
       error = 'Could not load your saved topics. Is the backend running? Reload to try again.'
     }
   })
 
-  let unsaved: string | undefined
+  // What changed since the last save, turned into text only when it is sent: building the text
+  // for every change (each page turn) would mean writing out every chat each time.
+  let unsaved: (() => string) | undefined
   // What the last save sent, to send again when there is nothing new but PDFs to delete.
   let lastSaved: string | undefined
   let saveTimer: ReturnType<typeof setTimeout> | undefined
@@ -68,9 +72,10 @@
   function saveNow(closing = false) {
     clearTimeout(saveTimer)
     if (staleTab || (saving && !closing)) return
-    const json = unsaved ?? (workspace.hasReleased() ? lastSaved : undefined)
-    if (json === undefined) return
+    const json = unsaved ? unsaved() : workspace.hasReleased() ? lastSaved : undefined
     unsaved = undefined
+    // Nothing new to save (a change that isn't saved, like which quiz card is on show).
+    if (json === undefined || (json === lastSaved && !workspace.hasReleased())) return
     saving = true
     const release = workspace.takeReleased()
     const keepalive = closing && json.length < KEEPALIVE_LIMIT
@@ -92,7 +97,7 @@
           return
         }
         workspace.rerelease(release)
-        unsaved ??= json
+        unsaved ??= () => json
         error = 'Could not save your topics. Is the backend running?'
       })
       .finally(() => {
@@ -110,9 +115,9 @@
 
   // Save shortly after each change, and right away when the page is hidden or closed.
   $effect(() => {
-    const json = JSON.stringify(workspace.snapshot())
+    const snapshot = workspace.snapshot()
     if (!restored) return
-    unsaved = json
+    unsaved = () => JSON.stringify(snapshot)
     clearTimeout(saveTimer)
     saveTimer = setTimeout(saveNow, 500)
   })
@@ -185,8 +190,9 @@
     stopAwaitingMove()
   })
   let settingsOpen = $state(false)
-  // Whether the PDF's zoom follows the chat opening and closing. Set in Settings.
-  let zoomFollowsChat = $state(savedZoomFollowsChat())
+  // Whether the PDF's zoom follows the chat opening and closing: a setting, saved with the
+  // workspace (see settings.svelte.ts).
+  const zoomFollowsChat = $derived(settings.zoomFollowsChat)
   // The topic whose Scope and conventions are being edited, if any.
   let profileTopicId = $state<string>()
   const profileTopic = $derived(workspace.topics.find((t) => t.id === profileTopicId))
@@ -249,12 +255,25 @@
     return target.isContentEditable || !!target.closest('input, textarea, select, [contenteditable]')
   }
 
-  // Tabs stay mounted once opened, so switching back to one keeps its page,
-  // zoom and scroll position without re-rendering.
+  // The tabs used most recently stay mounted, so switching back to one keeps its scroll position
+  // without re-rendering. Each mounted tab holds its own PDF.js document, so only a few do; one
+  // that drops out reopens at its last page, and gives back its PDF's memory meanwhile.
+  const MAX_MOUNTED = 4
   let mounted = $state<string[]>([])
   const panes: Record<string, DocPane> = $state({})
 
   let doc = $derived(workspace.activeDoc)
+
+  // An archived topic opened, or one brought back, follows its PDFs' indexing from then on.
+  $effect(() => {
+    if (!restored) return
+    for (const topic of workspace.topics) {
+      if (topic.archived && topic.id !== workspace.activeTopicId) continue
+      untrack(() => {
+        for (const id of topic.docIds) if (workspace.indexing[id]?.status === 'queued') void workspace.index(id)
+      })
+    }
+  })
 
   // The browser tab names the open topic.
   $effect(() => {
@@ -262,8 +281,14 @@
     document.title = name ? `${name} · Leqtern` : 'Leqtern'
   })
 
+  // The open tab goes last, as the most recently used; the least recently used beyond the limit go.
   $effect(() => {
-    if (doc && !mounted.includes(doc.id)) mounted.push(doc.id)
+    if (!doc) return
+    const id = doc.id
+    const current = untrack(() => mounted)
+    if (current.at(-1) === id) return
+    const order = [...current.filter((m) => m !== id), id]
+    mounted = order.slice(-MAX_MOUNTED)
   })
 
   // A tab brought back from the saved workspace fetches its PDF once it is shown.
@@ -275,6 +300,15 @@
   $effect(() => {
     const open = mounted.filter((id) => workspace.isTabOpen(id))
     if (open.length !== mounted.length) mounted = open
+  })
+
+  // A source that isn't mounted gives back its PDF's bytes when the backend has a copy to fetch
+  // again (see loadPdf); one still uploading keeps them.
+  $effect(() => {
+    const keep = new Set(mounted)
+    untrack(() => {
+      for (const id of Object.keys(workspace.docs)) if (!keep.has(id)) workspace.dropPdf(id)
+    })
   })
 
   // The row the open tab's controls are shown in, and the tabs that scroll next to it.
@@ -563,7 +597,7 @@
   function indexLabel(docId: string): string | undefined {
     const state = workspace.indexing[docId]
     if (!state || state.status === 'ready') return undefined
-    if (state.status === 'error') return 'Not indexed'
+    if (state.status === 'error') return workspace.isUnsaved(docId) ? 'Not saved' : 'Not indexed'
     if (state.status === 'indexing' && state.pageCount) {
       return `Indexing ${Math.round((100 * state.pagesDone) / state.pageCount)}%`
     }
@@ -572,6 +606,9 @@
 
   function indexTitle(docId: string): string {
     const state = workspace.indexing[docId]
+    if (state?.status === 'error' && workspace.isUnsaved(docId)) {
+      return `Could not upload this PDF (${state.error ?? 'unknown error'}), so it won't be kept after a reload.`
+    }
     if (state?.status === 'error') {
       return `Could not index this PDF (${state.error ?? 'unknown error'}). You can still ask about the open page.`
     }
@@ -771,7 +808,7 @@
     onopenprofile={(id) => (profileTopicId = id)}
     onopenflashcards={(id) => (deckTopicId = id)}
   />
-  {#if settingsOpen}<SettingsDialog {workspace} bind:zoomFollowsChat onclose={() => (settingsOpen = false)} />{/if}
+  {#if settingsOpen}<SettingsDialog {workspace} onclose={() => (settingsOpen = false)} />{/if}
   {#if profileTopic}<TopicProfileDialog topic={profileTopic} onclose={() => (profileTopicId = undefined)} />{/if}
   {#if making && workspace.topics.some((t) => t.id === making?.topicId)}
     {@const { topicId } = making}

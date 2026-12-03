@@ -1,13 +1,24 @@
 import { discussions, type Workspace } from './workspace.svelte'
 
-/** Delete a topic, after asking first when it holds PDFs or discussions. */
+/**
+ * Delete a topic after asking. Deleting takes everything of it for good: its PDFs (unless another
+ * topic has them), its discussions, its flashcard deck and its notes, so the question says so and
+ * points at Archive, which keeps it all. It always asks, since a topic can have a deck or notes
+ * without any PDFs or discussions left.
+ */
 export function confirmDeleteTopic(workspace: Workspace, id: string, name: string) {
   const topic = workspace.topics.find((t) => t.id === id)
-  const pdfs = topic?.docIds.length ?? 0
-  const chats = topic ? discussions(topic).length : 0
-  if (!pdfs && !chats) return workspace.deleteTopic(id)
-  const discussed = chats === 1 ? ' and its discussion' : chats ? ` and its ${chats} discussions` : ''
-  const closed = pdfs === 1 ? 'close its PDF' : pdfs ? `close its ${pdfs} PDFs` : ''
-  const question = closed && discussed ? `“${name}”${discussed}, and ${closed}` : `“${name}”${discussed}${closed && ` and ${closed}`}`
-  if (confirm(`Delete ${question}?`)) workspace.deleteTopic(id)
+  if (!topic) return
+  if (confirm(deleteTopicQuestion(name, topic.docIds.length, discussions(topic).length))) workspace.deleteTopic(id)
+}
+
+export function deleteTopicQuestion(name: string, pdfs: number, chats: number): string {
+  const parts = [
+    pdfs === 1 ? 'its PDF' : pdfs ? `its ${pdfs} PDFs` : '',
+    chats === 1 ? 'its discussion' : chats ? `its ${chats} discussions` : '',
+    'its flashcards and notes',
+  ].filter(Boolean)
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0]
+  const shared = pdfs ? ' A PDF that is also in another topic stays there.' : ''
+  return `Delete “${name}” for good? This deletes ${list}.${shared} Archive it instead to keep everything.`
 }

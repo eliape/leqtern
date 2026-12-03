@@ -5,7 +5,7 @@ from pdfs import filler, make_pdf
 from leqtern.ask import AskRequest, Turn, build_messages, stream_answer
 from leqtern.hints import Hints, OpenCard
 from leqtern.index import ChunkRecord, DocIndex, Entry, Section
-from leqtern.library import Library
+from leqtern.library import DocInfo, Library, PageInfo
 from leqtern.quiz import QuizRecord
 from leqtern.tools import Toolbox, ToolError, TopicDoc, catalogue, overview, terms
 from leqtern.usage import UsageLog
@@ -408,3 +408,24 @@ async def test_no_quiz_in_a_socratic_session(topic) -> None:
 
     assert [e["type"] for e in events] == ["step", "text", "done"]
     assert client.requests[1]["messages"][-1]["content"][0]["is_error"]
+
+
+def test_search_counts_each_documents_words_once(monkeypatch):
+    from leqtern import tools
+
+    tools._PAGE_TERMS.clear()
+    calls = []
+    real = tools.terms
+    monkeypatch.setattr(tools, "terms", lambda text: calls.append(text) or real(text))
+    info = DocInfo(
+        id="cachedoc",
+        name="a.pdf",
+        page_count=2,
+        pages=[PageInfo(1, None, "derivatives of functions"), PageInfo(2, None, "integrals")],
+    )
+    doc = TopicDoc("D1", info, None, {})
+    first = tools.search_pages([doc], ["derivative"], "derivative")
+    counted = len(calls)
+    second = tools.search_pages([doc], ["derivative"], "derivative")
+    assert first == second and first
+    assert len(calls) == counted  # the pages were not split into words again

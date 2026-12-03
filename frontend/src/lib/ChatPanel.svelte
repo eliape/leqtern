@@ -6,7 +6,8 @@
   import Dropdown from './Dropdown.svelte'
   import { type CitableDocs, renderMarkdown, selectedMarkdown } from './markdown'
   import { FLASHCARD_ICON } from './flashcards'
-  import { EFFORTS, MODELS, savedEffort, saveEffort, savedModel, saveModel } from './models'
+  import { EFFORTS, MODELS } from './models'
+  import { setEffort, setModel, settings } from './settings.svelte'
   import { MODES } from './modes'
   import ChatSwitcher from './ChatSwitcher.svelte'
   import QuizCard from './QuizCard.svelte'
@@ -97,18 +98,13 @@
   )
 
 
-  // The model that answers, picked next to the send button and remembered in this browser.
-  let model = $state(savedModel())
+  // The model that answers, picked next to the send button, and how hard it works, in the menu
+  // right of it. Both are settings saved with the workspace (see settings.svelte.ts).
   $effect(() => {
-    workspace.answerModel = model
-    saveModel(model)
+    workspace.answerModel = settings.model
   })
-
-  // How hard the model works, in the menu right of the model, also remembered in this browser.
-  let effort = $state(savedEffort())
   $effect(() => {
-    workspace.answerEffort = effort
-    saveEffort(effort)
+    workspace.answerEffort = settings.effort
   })
   /** "Thought for 4s", for an answer's finished thinking. */
   function thoughtFor(seconds: number | undefined): string {
@@ -617,17 +613,17 @@
         <div class="answer-settings">
           <Dropdown
             label="Model"
-            value={model}
+            value={settings.model}
             options={MODELS.map((m) => ({ value: m.id, label: m.name, title: m.hint }))}
-            onchange={(id) => (model = id)}
+            onchange={(id) => setModel(id)}
             onpicked={focus}
             align="right"
           />
           <Dropdown
             label="Effort"
-            value={effort}
+            value={settings.effort}
             options={EFFORTS.map((e) => ({ value: e.id, label: e.name, title: e.hint }))}
-            onchange={(id) => (effort = id)}
+            onchange={(id) => setEffort(id)}
             onpicked={focus}
             align="right"
             plain

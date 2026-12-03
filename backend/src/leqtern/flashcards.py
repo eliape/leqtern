@@ -46,7 +46,7 @@ from .dedup import (
 from .hints import answer_text
 from .quiz import quiz_text, results_text
 from .register import Note, Register, pick
-from .tools import TOOLS, Toolbox, ToolError, catalogue
+from .tools import TOOLS, Toolbox, catalogue, lookup
 from .usage import UsageLog, call_from_response
 
 logger = logging.getLogger(__name__)
@@ -339,18 +339,7 @@ async def write_cards(
         results = []
         for block in tool_uses:
             on_step(toolbox.describe(block.name, block.input))
-            try:
-                content = await toolbox.run(block.name, block.input)
-                results.append({"type": "tool_result", "tool_use_id": block.id, "content": content})
-            except ToolError as error:
-                results.append(
-                    {
-                        "type": "tool_result",
-                        "tool_use_id": block.id,
-                        "content": str(error),
-                        "is_error": True,
-                    }
-                )
+            results.append(await lookup(toolbox, block))
         messages.append({"role": "assistant", "content": replayable(response.content)})
         messages.append({"role": "user", "content": results})
     raise RuntimeError("No cards came back. Try again.")
@@ -494,7 +483,9 @@ async def make_flashcards(
     vectors: dict[str, Any] | None = None
     if with_embeddings:
         try:
-            vectors = await asyncio.to_thread(sync_vectors, decks, topic_id, deck, embedder)
+            # Under the deck's lock: adding or editing cards writes the same embeddings file.
+            async with decks.lock(topic_id):
+                vectors = await asyncio.to_thread(sync_vectors, decks, topic_id, deck, embedder)
         except Exception:
             logger.exception("Embedding the deck failed; finding duplicates by wording only")
             with_embeddings = False

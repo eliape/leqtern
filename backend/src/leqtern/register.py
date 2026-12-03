@@ -210,6 +210,9 @@ class Registers:
     def delete(self, topic_id: str) -> None:
         self.path(topic_id).unlink(missing_ok=True)
         self.backup_path(topic_id).unlink(missing_ok=True)
+        # Copies of a damaged register kept aside go with the topic too.
+        for aside in self.root.glob(f"{self.path(topic_id).stem}.unreadable-*.json"):
+            aside.unlink(missing_ok=True)
 
     async def settled(self, topic_id: str) -> Register:
         """The topic's register once notes being written for it are done, or after a wait."""

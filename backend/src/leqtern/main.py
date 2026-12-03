@@ -553,7 +553,7 @@ async def add_cards(topic_id: str, request: AddCards, services: ServicesDep) -> 
             if card and card.type == "basic":
                 decks.edit(deck, card_id, card.model_copy(update={"type": "basic_reversed"}))
         services.decks.save(topic_id, deck)
-    await refresh_vectors(services, topic_id, deck)
+        await refresh_vectors(services, topic_id, deck)
     return {"added": [c.id for c in added], **deck_view(deck)}
 
 
@@ -571,7 +571,7 @@ async def edit_card(
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         services.decks.save(topic_id, deck)
-    await refresh_vectors(services, topic_id, deck)
+        await refresh_vectors(services, topic_id, deck)
     return {"card": card.model_dump(), **deck_view(deck)}
 
 
@@ -614,7 +614,9 @@ async def export_deck(topic_id: str, request: ExportRequest, services: ServicesD
 
 
 @app.delete("/api/topics/{topic_id}/deck")
-def forget_deck(topic_id: str, services: ServicesDep) -> dict[str, str]:
-    """Delete a topic's deck, when the topic is deleted."""
-    services.decks.delete(topic_register_id(topic_id))
+async def forget_deck(topic_id: str, services: ServicesDep) -> dict[str, str]:
+    """Delete a topic's deck, when the topic is deleted, after changes still being made to it."""
+    topic_register_id(topic_id)
+    async with services.decks.lock(topic_id):
+        services.decks.delete(topic_id)
     return {"status": "deleted"}

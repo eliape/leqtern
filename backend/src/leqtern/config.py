@@ -1,15 +1,21 @@
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# The backend folder. .env and the data folder are found from here, not from the folder the
+# backend happens to be started in, so starting it from elsewhere still finds your topics.
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
-    """Settings read from the environment or a local .env file."""
+    """Settings read from the environment or backend/.env."""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", extra="ignore")
 
     anthropic_api_key: str | None = None
-    # Where uploaded PDFs, their indexes and the usage log are kept.
+    # Where uploaded PDFs, their indexes and the usage log are kept. A relative path is taken
+    # from the backend folder.
     data_dir: Path = Path("data")
     # The model that answers questions. claude-sonnet-5-5 costs about half as much.
     answer_model: str = "claude-opus-5-5"
@@ -17,6 +23,11 @@ class Settings(BaseSettings):
     # (needs the optional "embeddings" extra: uv sync --extra embeddings).
     embeddings: bool = True
     embedding_model: str = "BAAI/bge-small-en-v1.5"
+
+    @field_validator("data_dir")
+    @classmethod
+    def _from_backend_dir(cls, path: Path) -> Path:
+        return path if path.is_absolute() else BACKEND_DIR / path
 
 
 def get_settings() -> Settings:

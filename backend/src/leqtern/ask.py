@@ -18,6 +18,7 @@ from PIL import Image
 from pydantic import BaseModel, Field, ValidationError
 
 from .hints import HINTS_TOOL, Hints, HintsInput, OpenCard, answer_text, open_text
+from .library import labelled_page as page_name
 from .quiz import (
     MAX_TYPED_SHARE,
     QUIZ_TOOL,
@@ -28,7 +29,7 @@ from .quiz import (
     quiz_text,
     results_text,
 )
-from .tools import TOOLS, Toolbox, ToolError, TopicDoc, catalogue, overview
+from .tools import TOOLS, Toolbox, TopicDoc, catalogue, lookup, overview
 from .usage import UsageLog, call_from_response
 
 # The default answering model; ANSWER_MODEL in backend/.env overrides it.
@@ -269,13 +270,6 @@ class AskRequest(BaseModel):
         le=1,
         description="The most of a quiz's questions that may be typed answers, from Settings",
     )
-
-
-def page_name(page: int, label: str | None) -> str:
-    """'p. 12', or 'p. 12 (printed as "xii")' when the PDF's page label differs."""
-    if label and label != str(page):
-        return f'p. {page} (printed as "{label}")'
-    return f"p. {page}"
 
 
 def describe(context: Context, alias: str | None = None) -> str:
@@ -755,11 +749,7 @@ async def stream_answer(
                 )
                 continue
             yield {"type": "step", "text": toolbox.describe(block.name, block.input)}
-            try:
-                content = await toolbox.run(block.name, block.input)
-                results.append({"type": "tool_result", "tool_use_id": block.id, "content": content})
-            except ToolError as error:
-                results.append(tool_error(block.id, str(error)))
+            results.append(await lookup(toolbox, block))
         if not lookups and not any(r.get("is_error") for r in results):
             # Hints end the answer: another round would only cost a closing line.
             break

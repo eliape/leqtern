@@ -333,12 +333,19 @@ def results_text(quiz: QuizRecord) -> str | None:
             line = "Right." + guessed
         else:
             assert picked is not None
-            chose = q.choices[picked] if 0 <= picked < len(q.choices) else "?"
+            if not 0 <= picked < len(q.choices):
+                lines.append(f"{n + 1}. Answered (the choice could not be read).")
+                continue
+            chose = q.choices[picked]
             why = misconception(q, picked)
             line = (
                 f"Wrong: they chose {LETTERS[picked]}) {chose}"
                 + (f" (the mistake: {why})" if why else "")
-                + f"; the answer is {LETTERS[q.answer]}) {q.choices[q.answer]}."
+                + (
+                    f"; the answer is {LETTERS[q.answer]}) {q.choices[q.answer]}."
+                    if 0 <= q.answer < len(q.choices)
+                    else "."
+                )
                 + guessed
             )
         seen = quiz.hints_seen(n)
