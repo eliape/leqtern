@@ -110,9 +110,13 @@ describe('renderMarkdown', () => {
       { doc: 'b.pdf', page: 9 },
     ])
     expect(icons[0].getAttribute('aria-label')).toBe('a.pdf, pp. 3–5; b.pdf, p. 9')
-    // The icon follows the word with no space; the parentheses are gone from view.
-    expect(icons[0].previousSibling?.textContent).toBe('It is linear')
-    expect(icons[0].nextSibling?.textContent).toBe('. See ')
+    // The icon follows the sentence's full stop; the parentheses are gone from view.
+    const shown = [...div.querySelector('p')!.childNodes]
+      .filter((n) => !(n instanceof Element && n.classList.contains('cite-copy')))
+      .map((n) => (n === icons[0] ? '[icon]' : n.textContent))
+      .join('')
+      .replace(/\u2060/g, '')
+    expect(shown.startsWith('It is linear.[icon] See ')).toBe(true)
     // A citation written into the sentence stays a text link.
     expect(div.querySelectorAll('a.citation:not(.cite-icon)')).toHaveLength(1)
     // Copying gives back the original text.

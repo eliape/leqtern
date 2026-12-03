@@ -193,8 +193,9 @@ const BOOK_ICON =
 
 /**
  * Citations in parentheses, like "is linear (book.pdf, p. 41)." or "(a.pdf, p. 3; b.pdf, p. 9)",
- * become one small book icon right after the claim, in place of the parentheses. The icon carries
- * every place it cites; the original text stays inside it, hidden, so copying the answer keeps it.
+ * become one small book icon in place of the parentheses, after the sentence's full stop when the
+ * citation ends the sentence. The icon carries every place it cites; the original text stays
+ * beside it, hidden, so copying the answer keeps it.
  * A citation written into the sentence itself ("see book.pdf, p. 41") stays a text link.
  */
 function iconCitations(root: HTMLElement) {
@@ -215,13 +216,15 @@ function iconCitations(root: HTMLElement) {
     const before = first.previousSibling
     const after = group[group.length - 1].nextSibling
     const open = before instanceof Text ? /\s*\(\s*$/.exec(before.data) : null
-    const close = after instanceof Text ? /^\s*\)/.exec(after.data) : null
+    // A full stop (or ? or !) right after the citation comes before the icon.
+    const close = after instanceof Text ? /^\s*\)([.!?]*)/.exec(after.data) : null
     if (!open || !close || !(before instanceof Text) || !(after instanceof Text)) continue
 
     const range = document.createRange()
     range.setStart(before, open.index)
     range.setEnd(after, close[0].length)
-    const original = range.toString().replace(/\u00a0/g, ' ')
+    const stop = close[1]
+    const original = range.toString().replace(/\u00a0/g, ' ').slice(0, stop.length ? -stop.length : undefined)
     const cites: Cite[] = group.map((link) => ({
       doc: link.dataset.doc!,
       page: Number(link.dataset.page),
@@ -234,15 +237,19 @@ function iconCitations(root: HTMLElement) {
     icon.dataset.page = String(cites[0].page)
     icon.dataset.cites = JSON.stringify(cites)
     icon.setAttribute('aria-label', cites.map((c) => citeLabel(c)).join('; '))
-    // Hidden text for copying; word joiners keep the icon on one line with the word before it and the full stop after.
+    icon.insertAdjacentHTML('beforeend', BOOK_ICON)
+    // Hidden text for copying, where the citation was. The icon and the full stop before it never
+    // wrap apart, nor away from the word before them (a word joiner).
     const copy = document.createElement('span')
     copy.className = 'cite-copy'
     copy.textContent = original
-    icon.append(copy, '\u2060')
-    icon.insertAdjacentHTML('beforeend', BOOK_ICON)
-    icon.append('\u2060')
+    const keep = document.createElement('span')
+    keep.className = 'cite-keep'
+    keep.append('\u2060' + stop, icon)
+    const pieces = document.createDocumentFragment()
+    pieces.append(copy, keep)
     range.deleteContents()
-    range.insertNode(icon)
+    range.insertNode(pieces)
   }
 }
 

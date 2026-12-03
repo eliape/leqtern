@@ -917,7 +917,7 @@
   .markdown :global(.cite-icon) {
     position: relative;
     display: inline-block;
-    margin-left: 0.1em;
+    margin-left: 0.2em;
     padding: 0 0.1em;
     border-radius: 0.25em;
     color: var(--muted);
@@ -937,6 +937,9 @@
     stroke: currentColor;
     stroke-width: 1.4;
     stroke-linejoin: round;
+  }
+  .markdown :global(.cite-keep) {
+    white-space: nowrap;
   }
   /* The citation's text, hidden but kept for copying. */
   .markdown :global(.cite-copy) {
