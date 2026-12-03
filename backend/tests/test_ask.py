@@ -640,3 +640,10 @@ def test_the_text_around_a_spot_is_not_sent_twice() -> None:
     texts = [b["text"] for b in context_blocks(ctx) if b["type"] == "text"]
     assert not any(t.endswith("NEARBY") for t in texts)
     assert any("band text" in t for t in texts)
+
+
+def test_earlier_struggles_go_in_the_cached_system_prompt() -> None:
+    blocks = system_blocks("T", earlier_work="- Struggled with: Signs: Lost a sign.")
+    assert "<earlier_work>\n- Struggled with: Signs" in blocks[-1]["text"]
+    assert "cache_control" in blocks[-1]
+    assert "earlier_work" not in system_blocks("T")[-1]["text"]

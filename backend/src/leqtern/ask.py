@@ -75,7 +75,9 @@ read neighbouring pages when a lookup finds too little. Read the pages before re
 expects, look at the topic's exams and their solutions; for what the course covers, its \
 syllabus; for notation and standard results, its formula sheets. Limit a search to them with \
 its docs option.
-- Use the images option of read_pages for equations, figures, tables and diagrams.
+- Use the images option of read_pages for equations, figures, tables and diagrams. A page \
+read as text says when it has figures, tables, equations or drawings that its text leaves \
+out: when the question is about them, read that page again with images.
 - When lookups don't depend on each other, make them together in one step (several tool calls \
 at once) rather than one after another.
 - Keep lookups proportionate: a few searches and reads, not the whole topic.
@@ -168,9 +170,15 @@ or "As in the worked example (book.pdf, p. 40)", in the citation form above.
 In your other answers, use quiz results to adapt: build on what they know, and go over what \
 they got wrong when it comes up.
 
-Their earlier work: some questions come with notes on their earlier discussions in this topic: \
-problems they worked on or solved, what they struggled with and what they understood. Build on \
-them. Don't go over pitfalls they already got past unless they slip again. When a step is like \
+Their earlier work: the topic's struggles, if any, are listed at the end of these instructions, \
+and some questions come with more notes on their earlier discussions in this topic: problems \
+they worked on or solved, what they struggled with and what they understood. Build on them:
+- Explaining: pitch to where they are, and when a step touches a struggle, slow down there.
+- Hints: aim the first hint at the step they got stuck on before, if this exercise has it.
+- Quizzes about the section they are reading (nothing pointed at or named): include a \
+question on a struggle from that part, if there is one, with wrong answers from that mistake. \
+A quiz on what they pointed at or named covers it evenly.
+Don't go over pitfalls they already got past unless they slip again. When a step is like \
 one they took before, say so briefly, e.g. "As in Q6 a), take moments about the hinge." When \
 they run into something they struggled with before, point it out. A note can say in how many \
 discussions it came up: a struggle that keeps coming back is where they need help most, so \
@@ -421,12 +429,14 @@ def system_blocks(
     cache: dict[str, str] = LONG_CACHE,
     typed_share: float = MAX_TYPED_SHARE,
     about_reader: str = "",
+    earlier_work: str = "",
 ) -> list[dict[str, Any]]:
     """
     Fixed instructions, the reader's own (set once in Settings, so they rarely change and
     stay cached with the rest), and the topic: its name, what the reader wrote about what
     it covers and what they study it for, the conventions it follows, and its indexed
-    documents (see `catalogue`), all cached.
+    documents (see `catalogue`), and what they struggled with there (see summary_text in
+    register.py), all cached.
     """
     own = instructions.strip()
     reader = about_reader.strip()
@@ -439,6 +449,8 @@ def system_blocks(
         about.append(documents)
     if typed_share != MAX_TYPED_SHARE:
         about.append(typed_setting(typed_share))
+    if earlier_work.strip():
+        about.append(EARLIER_WORK.format(earlier_work.strip()))
     return [
         {"type": "text", "text": SYSTEM_PROMPT},
         *([{"type": "text", "text": ABOUT_READER.format(reader)}] if reader else []),
@@ -448,7 +460,10 @@ def system_blocks(
 
 
 def request_system(
-    request: AskRequest, documents: str = "", cache: dict[str, str] = LONG_CACHE
+    request: AskRequest,
+    documents: str = "",
+    cache: dict[str, str] = LONG_CACHE,
+    earlier_work: str = "",
 ) -> list[dict[str, Any]]:
     return system_blocks(
         request.topic,
@@ -459,6 +474,7 @@ def request_system(
         cache,
         request.typed_share,
         request.about,
+        earlier_work,
     )
 
 
@@ -495,6 +511,13 @@ and what to tie new ideas to:
 <about_reader>
 {}
 </about_reader>"""
+
+EARLIER_WORK = """\
+What they struggled with in this topic's earlier discussions, from the notes on them, \
+the struggles that keep coming back first:
+<earlier_work>
+{}
+</earlier_work>"""
 
 READER_INSTRUCTIONS = """\
 The reader's own instructions for every answer. Follow them; where they differ from the guidance \
@@ -610,19 +633,20 @@ async def stream_answer(
     usage: UsageLog | None = None,
     model: str = MODEL,
     notes: dict[str, Any] | None = None,
+    earlier_work: str = "",
 ) -> AsyncIterator[Event]:
     """
     Yield the answer as events: {"type": "text"} pieces as they arrive, {"type": "thinking"}
     pieces of the summary of the model's thinking, a {"type": "step"} for each lookup the
     model makes, and a {"type": "quiz"} or {"type": "hints"} it shows. `notes` are the
-    register's notes for
-    the question, sent with it like the map, so they never break the history's cache.
+    register's notes for the question, sent with it like the map, so they never break the
+    history's cache; `earlier_work` is the register's summary, in the cached system prompt.
     """
     aliases = {d.info.id: d.alias for d in toolbox.docs.values()}
     newest = request.messages[-1].context if request.messages else None
     current = aliases.get(newest.doc_id or "") if newest else None
     documents = catalogue(list(toolbox.docs.values()))
-    system = request_system(request, documents)
+    system = request_system(request, documents, earlier_work=earlier_work)
     messages: list[Any] = build_messages(request, aliases)
     topic_map = map_block(list(toolbox.docs.values()), current)
     if messages and messages[-1]["role"] == "user":

@@ -30,6 +30,7 @@ from .register import (
     Registers,
     notes_block,
     notes_for,
+    summary_text,
     tidy,
     valid_topic_id,
     write_notes,
@@ -283,19 +284,22 @@ def error_message(error: Exception) -> str:
     return "Something went wrong while answering."
 
 
-async def register_notes(request: AskRequest, services: Services) -> dict[str, Any] | None:
+async def register_notes(
+    request: AskRequest, services: Services
+) -> tuple[dict[str, Any] | None, str]:
     """
     The topic's notes on earlier discussions for the newest question, when it gets any (see
-    notes_for), after waiting for notes still being written about a discussion just left.
+    notes_for), and the register's summary for the system prompt (see summary_text), after
+    waiting for notes still being written about a discussion just left.
     """
     if not request.topic_id or not valid_topic_id(request.topic_id):
-        return None
+        return None, ""
     try:
         register = await services.registers.settled(request.topic_id)
-        return notes_block(notes_for(register, request))
+        return notes_block(notes_for(register, request)), summary_text(register)
     except Exception:
         logger.exception("Could not read the register")
-        return None
+        return None, ""
 
 
 async def events(
@@ -307,7 +311,7 @@ async def events(
             services.library,
             topic_docs(services.library, services.indexer, request.docs, request.doc_names),
         )
-        notes = await register_notes(request, services)
+        notes, earlier_work = await register_notes(request, services)
         async for event in stream_answer(
             client,
             request,
@@ -315,6 +319,7 @@ async def events(
             services.usage,
             request.model or services.answer_model,
             notes=notes,
+            earlier_work=earlier_work,
         ):
             yield json.dumps(event) + "\n"
     except Exception as error:

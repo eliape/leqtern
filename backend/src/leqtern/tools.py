@@ -293,6 +293,8 @@ class Toolbox:
         outside = [p for p in pages if not 1 <= p <= d.info.page_count]
         if outside:
             raise ToolError(f"{d.info.name} has PDF pages 1–{d.info.page_count}; not {outside}.")
+        as_text = [n for n in pages if not (d.info.pages[n - 1].scanned or args.images)]
+        drawn = await self.library.drawings(d.info.id, as_text) if as_text else set()
         blocks: list[dict[str, Any]] = []
         for n in pages:
             page = d.info.pages[n - 1]
@@ -312,8 +314,46 @@ class Toolbox:
                     }
                 )
             else:
-                blocks.append({"type": "text", "text": f"{header}\n{page.text}"})
+                text = f"{header}\n{page.text}"
+                missing = left_out(d.index, n, n in drawn)
+                if missing:
+                    text += f"\n\n[{missing}]"
+                blocks.append({"type": "text", "text": text})
         return blocks
+
+
+# Index entries whose content a page's extracted text garbles or leaves out.
+VISUAL_KINDS = ("figure", "table", "equation")
+# At most this many of them are named in a page's note.
+MAX_VISUAL_NAMES = 4
+
+
+def left_out(index: DocIndex | None, page: int, drawings: bool) -> str:
+    """
+    A note for a page read as text that has figures, tables, numbered equations or drawings,
+    which its text leaves out or garbles, so the model knows to look at it as an image.
+    """
+    names = [
+        e.name
+        for e in (index.entries if index else [])
+        if e.kind in VISUAL_KINDS and page in e.pages
+    ]
+    names = list(dict.fromkeys(names))
+    if not names and not drawings:
+        return ""
+    if names:
+        shown = ", ".join(names[:MAX_VISUAL_NAMES])
+        if len(names) > MAX_VISUAL_NAMES:
+            shown += f" and {len(names) - MAX_VISUAL_NAMES} more"
+        what = f"has {shown}"
+        if drawings:
+            what += " and drawings"
+    else:
+        what = "has pictures or drawings"
+    return (
+        f"This page {what}, which the text above leaves out or garbles. If they matter, "
+        "read it again with images."
+    )
 
 
 async def lookup(toolbox: Toolbox, block: Any) -> dict[str, Any]:

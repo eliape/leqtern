@@ -28,6 +28,8 @@ from leqtern.register import (
     notes_for,
     pick,
     quiz_summary,
+    summary_notes,
+    summary_text,
     unread,
     wants_notes,
     write_notes,
@@ -340,7 +342,7 @@ def test_leaving_a_discussion_notes_it_and_later_questions_get_the_notes(
 
     sent: list[object] = []
 
-    async def fake_stream(_client, _request, _toolbox, _usage, _model, notes=None):
+    async def fake_stream(_client, _request, _toolbox, _usage, _model, notes=None, earlier_work=""):
         sent.append(notes)
         yield {"type": "done"}
 
@@ -566,3 +568,27 @@ def test_leaving_enough_new_notes_tidies_the_register_and_keeps_a_copy(services)
     assert registers.load("t1").untidied == 0
     client.delete("/api/topics/t1/register")
     assert not registers.backup_path("t1").exists()
+
+
+def test_summary_lists_struggles_that_keep_coming_back_first_and_leaves_them_out_of_notes() -> None:
+    register = Register(
+        notes=[
+            note(id="once", kind="struggled", title="Signs", note="Lost a sign.", updated=5.0),
+            note(
+                id="often",
+                kind="struggled",
+                title="Free body diagrams",
+                note="Forgot the normal force.",
+                chats=["c1", "c3"],
+            ),
+            note(id="past", kind="struggled", resolved=True, title="Units", note="Mixed units."),
+            note(id="done", title="Q6 a)", note="Took moments."),
+        ]
+    )
+    assert [n.id for n in summary_notes(register)] == ["often", "once", "past"]
+    lines = summary_text(register).splitlines()
+    assert lines[0].startswith("- Struggled with (2 discussions): Free body diagrams")
+    assert lines[2].startswith("- Got past: Units")
+    request = asked(turn(text="How do I start Q6 a)?", context=spot()))
+    assert [n.id for n in notes_for(register, request)] == ["done"]
+    assert summary_text(Register(notes=[note()])) == ""
