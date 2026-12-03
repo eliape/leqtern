@@ -4,6 +4,7 @@ search the indexes and the PDFs' text, look at a document's outline, and
 read pages.
 """
 
+import asyncio
 import base64
 import math
 import re
@@ -182,7 +183,9 @@ class Toolbox:
         """Run a tool. Returns tool-result content: text, or text and image blocks."""
         try:
             if name == "search":
-                return self.search(SearchInput.model_validate(raw))
+                # Off the event loop: a big topic's text takes a moment to score, and answers
+                # streaming meanwhile shouldn't wait for it.
+                return await asyncio.to_thread(self.search, SearchInput.model_validate(raw))
             if name == "get_outline":
                 return self.outline(OutlineInput.model_validate(raw))
             if name == "read_pages":
@@ -313,6 +316,24 @@ class Toolbox:
         return blocks
 
 
+async def lookup(toolbox: Toolbox, block: Any) -> dict[str, Any]:
+    """
+    Run one of the model's lookup calls (a tool_use block) and give its tool_result: what was
+    found, or the problem with the call, for the model to try again differently.
+    """
+    try:
+        content = await toolbox.run(block.name, block.input)
+    except ToolError as error:
+        message = str(error)
+        return {
+            "type": "tool_result",
+            "tool_use_id": block.id,
+            "content": message,
+            "is_error": True,
+        }
+    return {"type": "tool_result", "tool_use_id": block.id, "content": content}
+
+
 def match(query: list[str], phrase: str, name: str, description: str) -> float:
     """How well an index item matches: words in its name count most, the whole phrase more."""
     name_terms = set(terms(name))
@@ -325,12 +346,34 @@ def match(query: list[str], phrase: str, name: str, description: str) -> float:
     return score if covered >= max(1, math.ceil(len(set(query)) / 2)) else 0.0
 
 
+# Each document's pages as counted words, by document id. Ids are hashes of the PDF's bytes, so a
+# document's pages never change under its id. Kept for the most recently searched documents.
+_PAGE_TERMS: dict[str, list[Counter[str]]] = {}
+PAGE_TERMS_KEPT = 32
+
+
+def page_terms(doc: DocInfo) -> list[Counter[str]]:
+    """The counted words of each of a document's pages, worked out once per document."""
+    counted = _PAGE_TERMS.pop(doc.id, None)
+    if counted is None or len(counted) != len(doc.pages):
+        counted = [Counter(terms(p.text)) for p in doc.pages]
+    _PAGE_TERMS[doc.id] = counted
+    while len(_PAGE_TERMS) > PAGE_TERMS_KEPT:
+        _PAGE_TERMS.pop(next(iter(_PAGE_TERMS)))
+    return counted
+
+
 def search_pages(docs: list[TopicDoc], query: list[str], phrase: str) -> list[str]:
     """Pages whose text matches, ranked like BM25, with a snippet around the first match."""
-    pages = [(d, p) for d in docs for p in d.info.pages if p.text.strip()]
+    pages: list[tuple[TopicDoc, Any]] = []
+    counted: list[Counter[str]] = []
+    for d in docs:
+        for p, counts in zip(d.info.pages, page_terms(d.info), strict=True):
+            if p.text.strip():
+                pages.append((d, p))
+                counted.append(counts)
     if not pages:
         return []
-    counted = [Counter(terms(p.text)) for _, p in pages]
     avg_len = sum(sum(c.values()) for c in counted) / len(counted) or 1
     unique = set(query)
     df = {t: sum(1 for c in counted if t in c) for t in unique}

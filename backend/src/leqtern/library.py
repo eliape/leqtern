@@ -67,12 +67,16 @@ def garbled(text: str) -> bool:
     return bad / len(stripped) > 0.2
 
 
-def page_name(doc: DocInfo, page: int) -> str:
+def labelled_page(page: int, label: str | None) -> str:
     """'p. 12', or 'p. 12 (printed "xii")' when the printed page number differs."""
-    label = doc.label(page)
     if label and label != str(page):
         return f'p. {page} (printed "{label}")'
     return f"p. {page}"
+
+
+def page_name(doc: DocInfo, page: int) -> str:
+    """A page of `doc` by its PDF number, with its printed one when that differs."""
+    return labelled_page(page, doc.label(page))
 
 
 def _clean(text: str) -> str:

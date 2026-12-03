@@ -43,7 +43,7 @@ def context(**overrides: object) -> Context:
 def test_describe_a_click_names_the_page_and_spot() -> None:
     text = describe(context(page_label="xii", point=Point(x=0.25, y=0.5), section="Integrals"))
     assert text == (
-        'They clicked a spot on p. 12 (printed as "xii") of notes.pdf, in "Integrals" '
+        'They clicked a spot on p. 12 (printed "xii") of notes.pdf, in "Integrals" '
         "(25% across, 50% down the page)."
     )
 
@@ -99,8 +99,8 @@ def test_a_band_across_a_page_break_names_both_pages() -> None:
     )
     request = AskRequest(topic="T", messages=[Turn(role="user", text="?", context=ctx)])
     texts = [b["text"] for b in build_messages(request)[0]["content"] if b["type"] == "text"]
-    assert 'Around where they pointed, marked in red (p. 11 (printed as "x") into p. 12):' in texts
-    assert 'Text the PDF has on the part of p. 11 (printed as "x") in the image:\nend' in texts
+    assert 'Around where they pointed, marked in red (p. 11 (printed "x") into p. 12):' in texts
+    assert 'Text the PDF has on the part of p. 11 (printed "x") in the image:\nend' in texts
 
 
 def test_long_page_text_is_cut() -> None:
