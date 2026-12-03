@@ -228,6 +228,34 @@
     if (resize) cancelAnimationFrame(resize.frame)
   })
 
+  // Dragging the open chat's edge changes the viewer's width: keep the page fitted beside it,
+  // never growing past the reader's own zoom, unless they zoomed by hand while it was open.
+  // Window resizes count too. The slides above handle their own widths.
+  $effect(() => {
+    let lastWidth = container.clientWidth
+    const observer = new ResizeObserver(() => {
+      const width = container.clientWidth
+      const was = lastWidth
+      lastWidth = width
+      if (width === was || !followChat || !chatOpen || resize || sideFrame !== undefined) return
+      untrack(() => fitBesideChat(width))
+    })
+    observer.observe(container)
+    return () => observer.disconnect()
+  })
+
+  function fitBesideChat(width: number) {
+    if (!viewer?.pagesCount) return
+    const fit = fitScale(viewer, width)
+    const untouched = shrunk && Math.abs(viewer.currentScale - shrunk.to) < 0.005
+    if (shrunk && !untouched) return
+    const from = shrunk?.from ?? viewer.currentScale
+    const target = Math.min(from, fit)
+    if (!shrunk && target >= viewer.currentScale - 0.005) return
+    zoomTo(target)
+    shrunk = { from, to: viewer.currentScale }
+  }
+
   // The pinned sidebar: the zoom before it came and the zoom it shrank to, and its slide under way.
   let sideShrunk: { from: number; to: number } | undefined
   let sideFrame: number | undefined
