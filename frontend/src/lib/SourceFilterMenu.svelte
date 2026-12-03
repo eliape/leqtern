@@ -100,6 +100,7 @@
       onclick={(e) => showSort(e.detail === 0)}
     >
       <span class="label">Sort by</span>
+      <span class="current">{SOURCE_SORTS.find((s) => s.id === sort)?.label}</span>
       <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
     </button>
     {#if sortOpen}
@@ -161,7 +162,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .chevron {
+  /* The order in use, greyed like the arrow beside it. */
+  .chevron,
+  .current {
     color: var(--muted);
   }
   .divider {
