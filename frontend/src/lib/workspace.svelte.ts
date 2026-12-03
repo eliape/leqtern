@@ -1,10 +1,9 @@
-import { firstOpen, isAnswered, isTyped, rightCount, typedText, ungraded } from './quiz'
+import { isAnswered, isTyped, rightCount, typedText, ungraded } from './quiz'
 import { DEFAULT_TYPED_SHARE, quizMask, quizTyped, setHideQuizChoices, setTypedQuizShare } from './quizMask.svelte'
 import { applySettings, type SavedSettings, settings } from './settings.svelte'
 import {
   type AnswerStream,
   type AskRequest,
-  type AskTurn,
   type DiscussionRequest,
   fetchAnswer,
   fetchChatTitle,
@@ -22,10 +21,15 @@ import {
   retryIndex,
   type TitleRequest,
   uploadDoc,
-  type WrittenQuiz,
 } from './api'
 import type { PageContext } from './context'
 import { type FlashcardRequest, forgetDeck } from './flashcards'
+import { askRequest, contextForRequest, discussionRequest, flashcardRequest, openCard, quizRecord } from './requests'
+import { emptyChat, isSavedWorkspace, newId, restoredChats, restoredScope, savedMessage } from './saving'
+
+// Building requests for the backend and turning the workspace into what is saved live in
+// requests.ts and saving.ts; these are part of the workspace's API too.
+export { askRequest, discussionRequest, flashcardRequest, openCard, withQuote } from './requests'
 
 /**
  * A PDF opened in a topic. Each one is a tab. `data` is the PDF itself. A tab brought back from the saved workspace gets it from the backend
@@ -232,17 +236,9 @@ export type SavedWorkspace = {
   settings?: SavedSettings
 }
 
-let nextId = 0
-const newId = () => `${Date.now().toString(36)}-${nextId++}`
-
 /** Topic name for a PDF opened without a topic: its file name without `.pdf`. */
 export function topicNameFor(fileName: string): string {
   return fileName.replace(/\.pdf$/i, '') || fileName
-}
-
-/** A discussion with nothing in it yet. */
-function emptyChat(): Chat {
-  return { id: newId(), messages: [], mode: 'normal', updatedAt: Date.now() }
 }
 
 /** The discussion open in a topic. There always is one. */
@@ -1309,244 +1305,6 @@ export class Workspace {
   }
 }
 
-/**
- * A saved topic's discussions, with one open. A topic saved when it had only one chat
- * brings it back as its one discussion.
- */
-function restoredChats(saved: SavedTopic): Pick<Topic, 'chats' | 'chatId'> {
-  const chats: Chat[] = Array.isArray(saved.chats)
-    ? saved.chats.map((c) => ({
-        id: c.id,
-        ...(c.title && { title: c.title }),
-        ...(c.branch && { branch: c.branch }),
-        messages: c.messages.map(restoredMessage),
-        mode: validMode(c.mode),
-        updatedAt: c.updatedAt || 0,
-      }))
-    : [{ id: newId(), messages: (saved.chat ?? []).map(restoredMessage), mode: validMode(saved.mode), updatedAt: 0 }]
-  if (!chats.length) chats.push(emptyChat())
-  const chatId = chats.some((c) => c.id === saved.chatId) ? saved.chatId! : chats[0].id
-  return { chats, chatId }
-}
-
-/** A saved topic's scope. One saved when it had a purpose instead brings that back as its scope. */
-function restoredScope(saved: SavedTopic): Pick<Topic, 'scope'> {
-  const scope = [saved.scope, saved.purpose].find((s) => typeof s === 'string' && s)
-  return scope ? { scope } : {}
-}
-
-function validMode(mode: unknown): Mode {
-  // Quiz was a mode once; quizzes are now asked for in Normal.
-  return mode === 'socratic' ? mode : 'normal'
-}
-
-function isSavedWorkspace(value: unknown): value is SavedWorkspace {
-  const saved = value as SavedWorkspace | null
-  return !!saved && saved.version === 1 && Array.isArray(saved.topics)
-}
-
-/**
- * A message as saved: its spot without the page image, text and thumbnail, which only a new question needs.
- * An answer still arriving is saved without what has arrived (it comes back as stopped), so the
- * workspace is not saved again for every piece of it.
- */
-function savedMessage(message: ChatMessage): ChatMessage {
-  if (message.status === 'streaming') {
-    const { id, role, status, mode } = message
-    return { id, role, text: '', status, ...(mode && { mode }) }
-  }
-  const { context, openCard: _open, ...rest } = message
-  if (!context) return { ...rest }
-  // The chip's thumbnail isn't saved either: a few kilobytes per question add up to megabytes.
-  const { pageImage: _image, imagePages: _pages, pageTexts: _texts, thumbnail: _thumbnail, ...spot } = context
-  return { ...rest, context: { ...spot, pageTexts: [] } }
-}
-
-/** An answer (or a note on what to review) that was still arriving when the app closed did not finish. */
-function restoredMessage(message: ChatMessage): ChatMessage {
-  if (message.quiz?.reviewing === 'writing') return { ...message, quiz: { ...message.quiz, reviewing: 'failed' } }
-  if (message.status !== 'streaming') return message
-  const stopped = message.mode === 'quiz' ? 'The quiz stopped when the app was closed.' : 'The answer stopped when the app was closed.'
-  return { ...message, status: 'error', text: message.text || stopped }
-}
-
-/** A quiz as the backend reads it. */
-function quizRecord({ title, questions, picked, typed, grades, hints_used, recommendation }: Quiz): QuizRecord {
-  return {
-    title,
-    questions,
-    picked,
-    ...(typed && { typed }),
-    ...(grades && { grades }),
-    ...(hints_used && { hints_used }),
-    ...(recommendation && { recommendation }),
-  }
-}
-
-/**
- * What the backend needs to answer the newest question in a topic's discussion: the conversation
- * so far, and the backend's ids of the topic's PDFs so it can look things up in
- * them. Only the newest question carries images, which keeps requests small.
- */
-export function askRequest(
-  topic: Topic,
-  serverId: (docId: string) => string | undefined = () => undefined,
-  model?: string,
-  chat: Chat = chatOf(topic),
-  nameOf: (docId: string) => string | undefined = () => undefined,
-): AskRequest {
-  const turns = sendable(chat.messages)
-  return {
-    topic: topic.name,
-    topic_id: topic.id,
-    chat_id: chat.id,
-    ...(model && { model }),
-    docs: topic.docIds.map(serverId).filter((id): id is string => !!id),
-    ...docNames(topic, serverId, nameOf),
-    ...(topic.scope?.trim() && { scope: topic.scope.trim() }),
-    ...(topic.conventions?.trim() && { conventions: topic.conventions.trim() }),
-    messages: turns.map((m, i) => requestTurn(m, i === turns.length - 1, serverId)),
-  }
-}
-
-/**
- * The topic and the material for making flashcards: a spot with its images, or a discussion's
- * turns up to the answer picked, without images (the model can read pages itself).
- */
-export function flashcardRequest(
-  topic: Topic,
-  source: FlashcardSource,
-  serverId: (docId: string) => string | undefined = () => undefined,
-  nameOf: (docId: string) => string | undefined = () => undefined,
-): FlashcardRequest | undefined {
-  const base: FlashcardRequest = {
-    topic: topic.name,
-    topic_id: topic.id,
-    docs: topic.docIds.map(serverId).filter((id): id is string => !!id),
-    ...docNames(topic, serverId, nameOf),
-    ...(topic.scope?.trim() && { scope: topic.scope.trim() }),
-    ...(topic.conventions?.trim() && { conventions: topic.conventions.trim() }),
-  }
-  if (source.kind === 'pick') {
-    return { ...base, context: contextForRequest(source.context, true, serverId(source.context.docId)) }
-  }
-  const chat = topic.chats.find((c) => c.id === source.chatId)
-  const index = chat?.messages.findIndex((m) => m.id === source.messageId) ?? -1
-  if (!chat || index === -1) return undefined
-  const turns = chat.messages.slice(0, index + 1).filter((m) => m.status !== 'streaming' && m.status !== 'error')
-  return { ...base, chat_id: chat.id, messages: turns.map((m) => requestTurn(m, false, serverId)) }
-}
-
-/**
- * A discussion for Haiku to note in its topic's register: its turns without images, each with
- * a key that changes when the turn does, so a quiz answered since it was last read is read again.
- * A branch leaves out the messages it copied, which were noted in the discussion it left.
- */
-export function discussionRequest(
-  topic: Topic,
-  chat: Chat,
-  serverId: (docId: string) => string | undefined = () => undefined,
-  nameOf: (docId: string) => string | undefined = () => undefined,
-): DiscussionRequest {
-  return {
-    topic: topic.name,
-    chat_id: chat.id,
-    ...(chat.title && { title: chat.title }),
-    docs: topic.docIds.map(serverId).filter((id): id is string => !!id),
-    ...docNames(topic, serverId, nameOf),
-    messages: sendable(chat.messages.slice(chat.branch?.at ?? 0)).map((m) => ({ key: turnKey(m), ...requestTurn(m, false, serverId) })),
-  }
-}
-
-/**
- * The messages the model sees: not an answer still arriving, and not a question whose answer
- * failed, with that answer, so it never sees a question twice when the reader asks it again.
- */
-function sendable(messages: ChatMessage[]): ChatMessage[] {
-  return messages.filter((m, i) => m.status !== 'streaming' && m.status !== 'error' && !(m.role === 'user' && messages[i + 1]?.status === 'error'))
-}
-
-/** The names the topic's PDFs have here, by backend id, for the request. Left out when none are known. */
-function docNames(
-  topic: Topic,
-  serverId: (docId: string) => string | undefined,
-  nameOf: (docId: string) => string | undefined,
-): { doc_names?: Record<string, string> } {
-  const names: Record<string, string> = {}
-  for (const id of topic.docIds) {
-    const server = serverId(id)
-    const name = nameOf(id)
-    if (server && name) names[server] = name
-  }
-  return Object.keys(names).length ? { doc_names: names } : {}
-}
-
-function turnKey(message: ChatMessage): string {
-  const { quiz, hints } = message
-  if (hints) return `${message.id}/h${hints.revealed}`
-  if (!quiz) return message.id
-  const answered = quiz.questions.filter((_, n) => isAnswered(quiz, n)).length
-  const graded = quiz.grades?.filter(Boolean).length ?? 0
-  return `${message.id}/${answered}${graded ? `g${graded}` : ''}${quiz.recommendation ? '+' : ''}`
-}
-
-/**
- * The quiz question or turned-over hint on show in one of the last two answers, so a question
- * like "why not B?" reaches the model with it. Undefined when none is.
- */
-export function openCard(messages: ChatMessage[]): OpenCard | undefined {
-  const answers = messages.filter((m) => m.role === 'assistant').slice(-2).reverse()
-  const card = answers.find((m) => m.quiz || m.hints?.revealed)
-  if (card?.quiz) {
-    const { questions } = card.quiz
-    const i = card.openCard ?? firstOpen(card.quiz)
-    const q = questions[i]
-    return q && { kind: 'quiz', number: i + 1, of: questions.length, text: q.question }
-  }
-  if (card?.hints) {
-    const { items, revealed } = card.hints
-    const i = Math.min(card.openCard ?? revealed - 1, revealed - 1)
-    return items[i] !== undefined ? { kind: 'hint', number: i + 1, of: items.length, text: items[i] } : undefined
-  }
-  return undefined
-}
-
-/** One message as the backend reads it. */
-function requestTurn(m: ChatMessage, withImages: boolean, serverId: (docId: string) => string | undefined): AskTurn {
-  return {
-    role: m.role,
-    text: m.status === 'error' ? '' : m.quote ? withQuote(m.quote, m.text) : m.text,
-    context: m.context && contextForRequest(m.context, withImages, serverId(m.context.docId)),
-    ...(m.role === 'user' && m.mode && { mode: m.mode }),
-    ...(m.quiz && { quiz: quizRecord(m.quiz) }),
-    ...(m.hints && { hints: { items: m.hints.items, revealed: m.hints.revealed } }),
-    ...(m.role === 'user' && m.open && { open: m.open }),
-  }
-}
-
-/** A reply to part of an answer, as the model reads it: the quoted part, then the reader's words. */
-export function withQuote(quote: string, text: string): string {
-  const quoted = quote.split('\n').map((line) => `> ${line}`).join('\n')
-  return `Replying to this part of your answer:\n${quoted}\n\n${text}`
-}
-
-function contextForRequest(context: PageContext, withImages: boolean, docId: string | undefined) {
-  return {
-    doc_id: docId,
-    doc_name: context.docName,
-    page: context.page,
-    page_label: context.pageLabel,
-    section: context.section,
-    point: context.point,
-    selection: context.selection,
-    nearby_text: context.nearbyText,
-    ...(withImages && {
-      page_image: context.pageImage,
-      image_pages: context.imagePages,
-      page_texts: context.pageTexts,
-    }),
-  }
-}
 
 function omit<T>(record: Record<string, T>, keys: string[]): Record<string, T> {
   const copy = { ...record }
