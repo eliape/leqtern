@@ -844,6 +844,10 @@
   .text.markdown {
     white-space: normal;
   }
+  /* Roomier reading text, close to the Claude app: taller lines and a full blank line between paragraphs. */
+  .message .text {
+    line-height: 1.65;
+  }
   .markdown :global(:first-child) {
     margin-top: 0;
   }
@@ -856,18 +860,27 @@
   .markdown :global(pre),
   .markdown :global(table),
   .markdown :global(blockquote) {
-    margin: 0 0 0.6em;
+    margin: 0 0 1em;
   }
   .markdown :global(ul),
   .markdown :global(ol) {
     padding-left: 1.4em;
   }
+  .markdown :global(li + li) {
+    margin-top: 0.35em;
+  }
   .markdown :global(h1),
   .markdown :global(h2),
   .markdown :global(h3),
   .markdown :global(h4) {
-    font-size: 1em;
-    margin: 0.8em 0 0.4em;
+    font-size: 1.05em;
+    font-weight: 600;
+    line-height: 1.35;
+    margin: 1.4em 0 0.5em;
+  }
+  .markdown :global(h1),
+  .markdown :global(h2) {
+    font-size: 1.15em;
   }
   .markdown :global(code) {
     font-size: 0.9em;
@@ -951,7 +964,7 @@
   .markdown :global(.math-display) {
     overflow-x: auto;
     overflow-y: hidden;
-    margin: 0 0 0.6em;
+    margin: 0 0 1em;
   }
   .markdown :global(.katex-display) {
     margin: 0.25em 0;
