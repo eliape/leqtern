@@ -77,12 +77,26 @@ function hasInkNear(pageEl: Element, x: number, y: number): boolean {
   }
 }
 
-/** What a click at a point picks: the spot on the page under it, unless it is in a margin. */
-export function pickAtPoint(target: Element, x: number, y: number): Pick | undefined {
+/**
+ * What a click at a point picks: the spot on the page under it, unless it is in a margin.
+ * With `anywhere` (a right-click, which asks for the menu), blank spots and the page's
+ * border count too, so the menu opens wherever the page is.
+ */
+export function pickAtPoint(
+  target: Element,
+  x: number,
+  y: number,
+  { anywhere = false } = {},
+): Pick | undefined {
   const pageEl = target.closest('.page')
   const page = pageEl && pageNumberOf(pageEl)
   if (!pageEl || !page) return undefined
-  const point = pointOnPage(pageArea(pageEl).getBoundingClientRect(), x, y)
+  const area = pageArea(pageEl).getBoundingClientRect()
+  if (anywhere) {
+    const clamp = (v: number) => Math.min(1, Math.max(0, v))
+    return { page, point: { x: clamp((x - area.left) / area.width), y: clamp((y - area.top) / area.height) } }
+  }
+  const point = pointOnPage(area, x, y)
   if (!point || !hasInkNear(pageEl, x, y)) return undefined
   return { page, point }
 }

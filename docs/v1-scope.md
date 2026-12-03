@@ -91,7 +91,7 @@ A click plus the model's vision covers what box-select was for: the model sees t
 
 ## Step 3e. Right-click and the chat's modes
 
-A **right-click on page content** (or on the selected text) opens a small menu instead of the browser's, the same with either tool. On selected text its items are about that text; anywhere else on the content they are about the spot, since equations, figures and scanned pages cannot be selected as text. Margins and links keep the browser's own menu.
+A **right-click anywhere on a page** (or on the selected text) opens a small menu instead of the browser's, the same with either tool. On selected text its items are about that text; anywhere else on the page they are about the spot, since equations, figures and scanned pages cannot be selected as text. Blank parts of the page and its margins open the menu too (unlike a left-click with Click to ask, which ignores them). Links, and the gray around the pages, keep the browser's own menu.
 
 - **Ask** attaches the text or spot to the chat and opens it, like a click with Click to ask (Step 3b).
 - **Copy** is there when you right-click selected text.

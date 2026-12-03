@@ -375,7 +375,7 @@
     // On a Mac, ctrl+click opens this menu too; the release that follows is not a click.
     down = undefined
     if (!oncontextpick || !(event.target instanceof Element) || event.target.closest(NOT_PICKABLE)) return
-    const pick = selected ?? pickAtPoint(event.target, event.clientX, event.clientY)
+    const pick = selected ?? pickAtPoint(event.target, event.clientX, event.clientY, { anywhere: true })
     if (!pick) return
     event.preventDefault()
     oncontextpick(pick, { x: event.clientX, y: event.clientY })
