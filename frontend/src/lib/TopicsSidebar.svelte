@@ -8,6 +8,9 @@
   import { marquee } from './marquee'
   import { confirmDeleteTopic } from './deleteTopic'
   import DiscussionsDialog from './DiscussionsDialog.svelte'
+  import SourcesDialog from './SourcesDialog.svelte'
+  import SourceFilterMenu from './SourceFilterMenu.svelte'
+  import { listedSources } from './sources'
   import SourceCard from './SourceCard.svelte'
   import { CardHover } from './cardHover.svelte'
   import { chatOf, chatTitle, discussions, type Workspace } from './workspace.svelte'
@@ -145,6 +148,36 @@
   // Past this many, the list ends in "View all", which opens every discussion in a dialog.
   const MAX_LISTED = 9
   let allDiscussionsFrom = $state<string>()
+  let allSourcesFrom = $state<string>()
+
+  // The funnel on the Sources header opens a card beside the sidebar: which types to show, and the order.
+  let filter = $state<{ topicId: string; x: number; y: number; keyboard: boolean }>()
+  let filterButton: HTMLElement | undefined
+  function toggleFilter(event: MouseEvent, topicId: string) {
+    if (filter) return closeFilter()
+    filterButton = event.currentTarget as HTMLElement
+    const box = filterButton.getBoundingClientRect()
+    const right = sidebar?.getBoundingClientRect().right ?? box.right
+    card.close()
+    filter = { topicId, x: right + 6, y: box.top - 4, keyboard: event.detail === 0 }
+  }
+  function closeFilter(refocus = false) {
+    filter = undefined
+    if (refocus) filterButton?.focus()
+  }
+  $effect(() => {
+    if (!expanded) filter = undefined
+  })
+  $effect(() => {
+    if (!filter) return
+    const outside = (event: PointerEvent) => {
+      const target = event.target as Element | null
+      if (!target?.closest?.('.sidebar-popup, .source-filter-button')) closeFilter()
+    }
+    window.addEventListener('pointerdown', outside, true)
+    return () => window.removeEventListener('pointerdown', outside, true)
+  })
+  const filterTopic = $derived(filter && workspace.topics.find((t) => t.id === filter?.topicId))
 
   function newDiscussion(topicId: string) {
     workspace.newChat(topicId)
@@ -163,7 +196,14 @@
   }
 </script>
 
-<svelte:window onpointerdown={closeMenu} onkeydown={(e) => e.key === 'Escape' && (menuId = undefined)} />
+<svelte:window
+  onpointerdown={closeMenu}
+  onkeydown={(e) => {
+    if (e.key !== 'Escape') return
+    menuId = undefined
+    if (filter) closeFilter(true)
+  }}
+/>
 
 <aside
   bind:this={sidebar}
@@ -173,7 +213,10 @@
   id="topics-sidebar"
   aria-label="Topics"
   inert={!open}
-  onscrollcapture={closeCard}
+  onscrollcapture={() => {
+    closeCard()
+    closeFilter()
+  }}
   onpointerenter={() => onhover?.(true)}
   onpointerleave={() => onhover?.(false)}
 >
@@ -301,6 +344,9 @@
             {@const visible = listed.length > MAX_LISTED ? listed.slice(0, MAX_LISTED) : listed}
             {@const discussionsOpen = topic.discussionsOpen !== false}
             {@const sourcesOpen = !!topic.sourcesOpen}
+            {@const sourceIds = listedSources(workspace, topic)}
+            {@const visibleSources = sourceIds.length > MAX_LISTED ? sourceIds.slice(0, MAX_LISTED) : sourceIds}
+            {@const filtered = !!topic.sourceView?.hidden?.length}
             <!-- The open topic's discussions, on a soft line that forks out to each title. -->
             <li class="discussions" transition:slide={listSlide()}>
               <h3>
@@ -430,6 +476,19 @@
                   Sources
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
                 </button>
+                <!-- Shows on hover, and stays while its card is open or some types are hidden. -->
+                <button
+                  type="button"
+                  class="source-filter-button"
+                  class:pressed={filter?.topicId === topic.id}
+                  class:filtered
+                  aria-label="Filter sources"
+                  aria-haspopup="menu"
+                  aria-expanded={filter?.topicId === topic.id}
+                  onclick={(e) => toggleFilter(e, topic.id)}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7.5V19l-4-2v-4.5z" /></svg>
+                </button>
               </h3>
               {#if sourcesOpen}
               <ul aria-labelledby={`sources-${topic.id}`} transition:slide={listSlide()}>
@@ -442,7 +501,7 @@
                     </button>
                   </div>
                 </li>
-                {#each topic.docIds as id (id)}
+                {#each visibleSources as id (id)}
                   {@const name = workspace.docName(id)}
                   <li class="discussion">
                     {#if renamingId === id}
@@ -514,6 +573,19 @@
                     {/if}
                   </li>
                 {/each}
+                {#if visibleSources.length < sourceIds.length}
+                  <li class="discussion">
+                    <div class="row">
+                      <button type="button" class="topic view-all" onclick={() => (allSourcesFrom = topic.id)}>
+                        <span class="name">View all</span>
+                      </button>
+                    </div>
+                  </li>
+                {:else if sourceIds.length === 0 && filtered}
+                  <li class="discussion">
+                    <div class="row"><span class="topic view-all"><span class="name">All hidden by the filter</span></span></div>
+                  </li>
+                {/if}
               </ul>
               {/if}
             </li>
@@ -547,6 +619,34 @@
     }}
     onclose={() => (allDiscussionsFrom = undefined)}
   />
+{/if}
+
+{#if allSourcesFrom}
+  {@const topic = workspace.topics.find((t) => t.id === allSourcesFrom)}
+  {#if topic}
+    <SourcesDialog
+      {workspace}
+      {topic}
+      onpick={(id) => {
+        allSourcesFrom = undefined
+        workspace.openDoc(id)
+      }}
+      onclose={() => (allSourcesFrom = undefined)}
+    />
+  {/if}
+{/if}
+
+{#if filter && filterTopic}
+  <div
+    class="sidebar-popup filter-card"
+    style:left="{filter.x}px"
+    style:top="{filter.y}px"
+    role="presentation"
+    onpointerenter={() => onhover?.(true)}
+    onpointerleave={() => onhover?.(false)}
+  >
+    <SourceFilterMenu {workspace} topic={filterTopic} side="right" autofocus={filter.keyboard} onclose={() => closeFilter(true)} />
+  </div>
 {/if}
 
 <SourceCard {workspace} hover={card} placement="right" onhover={(inside) => onhover?.(inside)} />
@@ -858,6 +958,50 @@
   }
   li.discussions:hover {
     background: none;
+  }
+  /* The Sources header: its label on the left, the funnel at the right end, level with the rows' dots. */
+  li.sources h3 {
+    display: flex;
+    align-items: center;
+  }
+  .source-filter-button {
+    display: grid;
+    place-items: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    margin: -0.25rem 0.25rem -0.25rem auto;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius);
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+    opacity: 0;
+  }
+  .source-filter-button svg {
+    width: 0.85rem;
+    height: 0.85rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linejoin: round;
+  }
+  li.sources h3:hover .source-filter-button,
+  .source-filter-button:focus-visible,
+  .source-filter-button.pressed,
+  .source-filter-button.filtered {
+    opacity: 1;
+  }
+  .source-filter-button:hover,
+  .source-filter-button.pressed {
+    background: var(--hover);
+  }
+  .source-filter-button.filtered svg {
+    fill: currentColor;
+  }
+  .filter-card {
+    position: fixed;
+    z-index: 31;
   }
   /* Plain words, starting where the topic's name does (the list is indented 0.875rem, the name 0.5rem). */
   h3 {
