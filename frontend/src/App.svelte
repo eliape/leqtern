@@ -548,10 +548,23 @@
   /** Show where a chat chip or citation points: its tab, page and spot. */
   async function reveal(target: Pick & { docId: string }) {
     if (!workspace.docs[target.docId]) return
-    workspace.selectDoc(target.docId)
+    workspace.openDoc(target.docId)
     await tick()
-    panes[target.docId]?.reveal(target)
+    const pane = panes[target.docId]
+    if (pane) pane.reveal(target)
+    // A tab not opened before has no pane until its PDF has been fetched: show the spot once it has one.
+    else pendingReveals[target.docId] = target
   }
+
+  const pendingReveals: Record<string, Pick> = $state({})
+  $effect(() => {
+    for (const [id, target] of Object.entries(pendingReveals)) {
+      const pane = panes[id]
+      if (!pane) continue
+      delete pendingReveals[id]
+      pane.reveal(target)
+    }
+  })
 
   /** The spot attached to a tab's topic, when it is in that tab's PDF. */
   function markerFor(docId: string): Pick | undefined {
