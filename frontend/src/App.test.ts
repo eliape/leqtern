@@ -715,6 +715,20 @@ describe('App', () => {
     expect((screen.getByRole('tabpanel', { name: 'b.pdf' }) as HTMLElement & { inert: boolean }).inert).toBeFalsy()
   })
 
+  it('keeps the open tabs\' panes where they are when switching, so none loses its scroll position', async () => {
+    renderOffline()
+    await pick(pdf('a.pdf', 'a'))
+    await pick(pdf('b.pdf', 'b'))
+    await screen.findByRole('tabpanel', { name: 'b.pdf' })
+    const panels = () => screen.getAllByRole('tabpanel', { hidden: true })
+    const before = panels()
+    await fireEvent.click(screen.getByRole('tab', { name: 'a.pdf' }))
+    await fireEvent.click(screen.getByRole('tab', { name: 'b.pdf' }))
+    await fireEvent.click(screen.getByRole('tab', { name: 'a.pdf' }))
+    // The same elements, in the same order: moving one in the page would reset its scrolling.
+    expect(panels()).toEqual(before)
+  })
+
   it('pairs the page and zoom buttons to the left of their readouts', async () => {
     renderOffline()
     await pick(pdf('a.pdf'))
