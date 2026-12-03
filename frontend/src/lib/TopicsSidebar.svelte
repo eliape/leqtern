@@ -573,17 +573,19 @@
                     {/if}
                   </li>
                 {/each}
-                {#if visibleSources.length < sourceIds.length}
+                {#if sourceIds.length === 0 && filtered}
+                  <li class="discussion">
+                    <div class="row"><span class="topic view-all"><span class="name">All hidden by the filter</span></span></div>
+                  </li>
+                {/if}
+                <!-- Counted before filtering, so a filter never takes the way to the rest away. -->
+                {#if topic.docIds.length > MAX_LISTED}
                   <li class="discussion">
                     <div class="row">
                       <button type="button" class="topic view-all" onclick={() => (allSourcesFrom = topic.id)}>
                         <span class="name">View all</span>
                       </button>
                     </div>
-                  </li>
-                {:else if sourceIds.length === 0 && filtered}
-                  <li class="discussion">
-                    <div class="row"><span class="topic view-all"><span class="name">All hidden by the filter</span></span></div>
                   </li>
                 {/if}
               </ul>
