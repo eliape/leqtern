@@ -281,14 +281,19 @@
     document.title = name ? `${name} · Leqtern` : 'Leqtern'
   })
 
-  // The open tab goes last, as the most recently used; the least recently used beyond the limit go.
+  // Which mounted tabs were used most recently, last. `mounted` itself keeps its order: the panes
+  // are a keyed list, and reordering it would move a pane's element in the page, which resets its
+  // scroll position without PDF.js noticing (a blank page at the top until the reader scrolls).
+  let recent: string[] = []
   $effect(() => {
     if (!doc) return
     const id = doc.id
     const current = untrack(() => mounted)
-    if (current.at(-1) === id) return
-    const order = [...current.filter((m) => m !== id), id]
-    mounted = order.slice(-MAX_MOUNTED)
+    recent = [...recent.filter((m) => m !== id && current.includes(m)), id]
+    const keep = new Set(recent.slice(-MAX_MOUNTED))
+    recent = recent.filter((m) => keep.has(m))
+    const next = [...current.filter((m) => keep.has(m)), ...(current.includes(id) ? [] : [id])]
+    if (next.length !== current.length || next.some((m, i) => m !== current[i])) mounted = next
   })
 
   // A tab brought back from the saved workspace fetches its PDF once it is shown.
