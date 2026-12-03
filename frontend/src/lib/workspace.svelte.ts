@@ -25,6 +25,7 @@ import {
 import type { PageContext } from './context'
 import { type FlashcardRequest, forgetDeck } from './flashcards'
 import { askRequest, contextForRequest, discussionRequest, flashcardRequest, openCard, quizRecord } from './requests'
+import { restoredSourceView, type SourceView } from './sources'
 import { emptyChat, isSavedWorkspace, newId, restoredChats, restoredScope, savedMessage } from './saving'
 
 // Building requests for the backend and turning the workspace into what is saved live in
@@ -180,6 +181,8 @@ export type Topic = {
   /** Whether the sidebar shows the topic's sources (closed unless set) and discussions (open unless false). */
   sourcesOpen?: boolean
   discussionsOpen?: boolean
+  /** How the sidebar lists the topic's sources: the types left out, and the order. Unset shows all, newest first. */
+  sourceView?: SourceView
   /** Put away in the sidebar's Archive: everything is kept, and it can be opened or brought back. */
   archived?: boolean
   chats: Chat[]
@@ -1238,6 +1241,7 @@ export class Workspace {
           ...(topic.archived && { archived: true }),
           ...(topic.sourcesOpen && { sourcesOpen: true }),
           ...(topic.discussionsOpen === false && { discussionsOpen: false }),
+          ...(topic.sourceView && { sourceView: topic.sourceView }),
           ...(topic.scope?.trim() && { scope: topic.scope }),
           ...(topic.conventions?.trim() && { conventions: topic.conventions }),
           chatId: topic.chatId,
@@ -1283,6 +1287,7 @@ export class Workspace {
         ...(t.archived === true && { archived: true }),
         ...(t.sourcesOpen && { sourcesOpen: true }),
         ...(t.discussionsOpen === false && { discussionsOpen: false }),
+        ...restoredSourceView(t.sourceView),
         ...restoredChats(t),
         ...restoredScope(t),
         ...(typeof t.conventions === 'string' && t.conventions && { conventions: t.conventions }),

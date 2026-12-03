@@ -151,7 +151,7 @@
     awaitMove = (e: PointerEvent) => {
       if (panelOpen()) return
       stopAwaitingMove()
-      if (!(e.target as Element | null)?.closest?.('#topics-sidebar, .sidebar-toggle')) hoverSidebar(false)
+      if (!(e.target as Element | null)?.closest?.('#topics-sidebar, .sidebar-toggle, .sidebar-popup')) hoverSidebar(false)
     }
     window.addEventListener('pointermove', awaitMove)
   }
@@ -787,7 +787,7 @@
     // Pressing anywhere but the sidebar (the PDF, the tabs, the chat) ends a peek. Pinned, it stays.
     const target = e.target as Element
     // Nor does a press while a panel is open, such as on its dimmed backdrop to close it.
-    if (!panelOpen() && !target.closest('#topics-sidebar, .sidebar-toggle')) {
+    if (!panelOpen() && !target.closest('#topics-sidebar, .sidebar-toggle, .sidebar-popup')) {
       hideSidebarPeek()
     }
     // The outline closes too, unless the press is in it or on its button.
