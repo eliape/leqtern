@@ -9,11 +9,13 @@ def make_pdf(
     pages: list[list[str]],
     labels: str | None = None,
     bookmarks: list[tuple[str, int]] | None = None,
+    drawn: set[int] | None = None,
 ) -> bytes:
     """
     One page per list of lines (an empty list makes a page with only a drawn
     rectangle, like a scan). `labels` is a raw /PageLabels dictionary.
-    Bookmarks are (title, page) pairs.
+    Bookmarks are (title, page) pairs. Pages in `drawn` (numbered from 1) also get a
+    line drawing of 30 strokes, like a circuit.
     """
     objects: list[bytes] = []
 
@@ -25,13 +27,15 @@ def make_pdf(
     pages_obj = add("")
     font = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
     page_ids = []
-    for lines in pages:
+    for number, lines in enumerate(pages, start=1):
         if lines:
             ops = ["BT /F1 11 Tf 14 TL 50 790 Td"]
             ops += [f"({escape(line)}) Tj T*" for line in lines]
             ops.append("ET")
         else:
             ops = ["0.2 g 100 300 400 300 re f"]
+        if drawn and number in drawn:
+            ops += [f"{60 + 10 * i} 200 m {60 + 10 * i} 260 l S" for i in range(30)]
         stream = "\n".join(ops).encode("latin-1")
         content = add(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
         page_ids.append(

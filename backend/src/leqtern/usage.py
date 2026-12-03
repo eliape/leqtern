@@ -4,11 +4,14 @@ to a JSON-lines log so real numbers can be compared with the estimates.
 """
 
 import json
+import logging
 import time
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 # List prices in dollars per million tokens (Claude API, October 2026). Cache writes
 # are 1.25x input for the 5-minute cache and 2x for the 1-hour one.
@@ -121,12 +124,19 @@ class UsageLog:
         self.path = path
         self.calls: list[Call] = []
         if path and path.exists():
-            for line in path.read_text().splitlines():
-                if line.strip():
+            for number, line in enumerate(path.read_text().splitlines(), 1):
+                if not line.strip():
+                    continue
+                try:
                     call = Call(**json.loads(line))
-                    # Older lines were priced with Opus cache reads at twice their price.
-                    call.cost = call.priced()
-                    self.calls.append(call)
+                except (ValueError, TypeError):
+                    # A line cut off by a crash (or written by another version) is skipped, so
+                    # one bad line can't stop the backend from starting.
+                    logger.warning("Skipped unreadable line %d of %s", number, path)
+                    continue
+                # Older lines were priced with Opus cache reads at twice their price.
+                call.cost = call.priced()
+                self.calls.append(call)
 
     def record(self, call: Call) -> Call:
         self.calls.append(call)

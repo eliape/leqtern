@@ -16,6 +16,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import pypdfium2 as pdfium
+import pypdfium2.raw as pdfium_c
 
 logger = logging.getLogger(__name__)
 
@@ -67,12 +68,16 @@ def garbled(text: str) -> bool:
     return bad / len(stripped) > 0.2
 
 
-def page_name(doc: DocInfo, page: int) -> str:
+def labelled_page(page: int, label: str | None) -> str:
     """'p. 12', or 'p. 12 (printed "xii")' when the printed page number differs."""
-    label = doc.label(page)
     if label and label != str(page):
         return f'p. {page} (printed "{label}")'
     return f"p. {page}"
+
+
+def page_name(doc: DocInfo, page: int) -> str:
+    """A page of `doc` by its PDF number, with its printed one when that differs."""
+    return labelled_page(page, doc.label(page))
 
 
 def _clean(text: str) -> str:
@@ -122,6 +127,45 @@ def _render(path: Path, page_number: int, longest_side: int) -> bytes:
     out = io.BytesIO()
     image.save(out, format="JPEG", quality=82)
     return out.getvalue()
+
+
+# A page has drawings its text leaves out when it has a picture covering at least this share of
+# the page, or at least this many vector paths (a circuit, a plot, a diagram; a few rules or
+# underlines don't count).
+MIN_PICTURE_SHARE = 0.03
+MIN_PATHS = 25
+
+
+def _drawings(path: Path, pages: list[int]) -> set[int]:
+    """Which of `pages` have pictures or vector drawings on them."""
+    found = set()
+    with _pdfium:
+        pdf = pdfium.PdfDocument(path)
+        try:
+            for n in pages:
+                page = pdf[n - 1]
+                try:
+                    width, height = page.get_size()
+                    area = max(width * height, 1.0)
+                    paths = 0
+                    for obj in page.get_objects(
+                        filter=[pdfium_c.FPDF_PAGEOBJ_IMAGE, pdfium_c.FPDF_PAGEOBJ_PATH]
+                    ):
+                        if obj.type == pdfium_c.FPDF_PAGEOBJ_PATH:
+                            paths += 1
+                            if paths >= MIN_PATHS:
+                                found.add(n)
+                                break
+                            continue
+                        left, bottom, right, top = obj.get_pos()
+                        if (right - left) * (top - bottom) / area >= MIN_PICTURE_SHARE:
+                            found.add(n)
+                            break
+                finally:
+                    page.close()
+        finally:
+            pdf.close()
+    return found
 
 
 def _write(path: Path, data: bytes) -> None:
@@ -205,6 +249,14 @@ class Library:
         return await asyncio.to_thread(
             _render, self.folder(doc_id) / "source.pdf", page, longest_side
         )
+
+    async def drawings(self, doc_id: str, pages: list[int]) -> set[int]:
+        """Which of `pages` have pictures or drawings (see _drawings); none if it can't tell."""
+        try:
+            return await asyncio.to_thread(_drawings, self.folder(doc_id) / "source.pdf", pages)
+        except Exception:
+            logger.exception("Could not look for drawings in %s", doc_id)
+            return set()
 
 
 def _load_doc(raw: dict) -> DocInfo:

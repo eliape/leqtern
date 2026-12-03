@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { AskRequest, DiscussionRequest, IndexStatus, RecommendationRequest, WrittenQuiz } from './api'
+import { setTypedQuizShare } from './quizMask.svelte'
+import type { AskRequest, DiscussionRequest, Grade, IndexStatus, RecommendationRequest, WrittenQuiz } from './api'
 import type { PageContext } from './context'
 import {
   type QuizApi,
@@ -192,6 +193,46 @@ describe('Workspace', () => {
     expect(ws.activeTopic?.name).toBe('Linear algebra')
     ws.renameTopic(topic.id, '   ')
     expect(ws.activeTopic?.name).toBe('Linear algebra')
+  })
+
+  it('renames sources and discussions, and a hand-given name outlasts Haiku', async () => {
+    const ws = new Workspace()
+    let titled!: (title: string) => void
+    ws.titleApi = () => new Promise((resolve) => (titled = resolve))
+    const doc = ws.addDoc('notes.pdf', bytes(1))
+    ws.renameDoc(doc.id, ' Week 3 notes ')
+    expect(ws.docs[doc.id].name).toBe('Week 3 notes')
+    ws.renameDoc(doc.id, '  ')
+    expect(ws.docs[doc.id].name).toBe('Week 3 notes')
+    expect(ws.docs[doc.id].renamed).toBe(true)
+
+    const topic = ws.activeTopic!
+    topic.draft = 'What is a basis?'
+    await ws.ask(topic.id, undefined, async function* () {
+      yield { type: 'text', text: 'A set of vectors…' }
+    })
+    const chat = chatOf(topic)
+    ws.renameChat(topic.id, chat.id, 'Bases')
+    titled('Haiku title')
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(chatTitle(chat)).toBe('Bases')
+  })
+
+  it('names a source by its index title or file name, as set, and always by a name given by hand', () => {
+    localStorage.removeItem('leqtern.indexTitles')
+    const ws = new Workspace()
+    const doc = ws.addDoc('l4.pdf', bytes(1))
+    expect(ws.docName(doc.id)).toBe('l4.pdf')
+    ws.indexing[doc.id] = { status: 'ready', pagesDone: 3, pageCount: 3, title: 'Lecture 4: Eigenvalues' }
+    expect(ws.docName(doc.id)).toBe('Lecture 4: Eigenvalues')
+    ws.setIndexTitles(false)
+    expect(ws.docName(doc.id)).toBe('l4.pdf')
+    expect(new Workspace().indexTitles).toBe(false)
+    ws.renameDoc(doc.id, 'Week 4')
+    expect(ws.docName(doc.id)).toBe('Week 4')
+    ws.setIndexTitles(true)
+    expect(ws.docName(doc.id)).toBe('Week 4')
+    localStorage.removeItem('leqtern.indexTitles')
   })
 
   it('deletes a topic with its PDFs and selects a neighbour', () => {
@@ -568,6 +609,26 @@ describe('Workspace.ask', () => {
     expect(back.instructions).toBe(' Answer in Swedish. ')
   })
 
+  it('sends what the reader wrote about themselves with every question, and saves it', async () => {
+    const ws = new Workspace()
+    ws.addDoc('notes.pdf', bytes(1))
+    const topic = ws.activeTopic!
+    const sent: (string | undefined)[] = []
+    const stream = async function* (request: AskRequest) {
+      sent.push(request.about)
+    }
+    topic.draft = 'one'
+    await ws.ask(topic.id, undefined, stream)
+    expect(ws.snapshot().about).toBeUndefined()
+    ws.about = ' Second-year physics. '
+    topic.draft = 'two'
+    await ws.ask(topic.id, undefined, stream)
+    expect(sent).toEqual([undefined, 'Second-year physics.'])
+    const back = new Workspace()
+    back.restore(JSON.parse(JSON.stringify(ws.snapshot())))
+    expect(back.about).toBe(' Second-year physics. ')
+  })
+
   it('starts a Socratic session about a spot attached for it, with what to focus on optional', async () => {
     const ws = new Workspace()
     const doc = ws.addDoc('notes.pdf', bytes(1))
@@ -688,12 +749,12 @@ describe('Workspace.ask', () => {
   })
 
 
-  function fakeQuizApi(recommendation: string | null = 'Read p. 12 again.') {
+  function fakeQuizApi(recommendation: string | null = 'Read p. 12 again.', grades: (Grade | null)[] = []) {
     const recommended: RecommendationRequest[] = []
     const api: QuizApi = {
       recommend: async (request) => {
         recommended.push(request)
-        return recommendation
+        return { text: recommendation, grades }
       },
     }
     return { api, recommended }
@@ -770,6 +831,56 @@ describe('Workspace.ask', () => {
     await ws.answerQuiz(topic.id, perfect.id, 1, 0, api)
     expect(recommended).toHaveLength(1)
     expect(perfect.quiz!.recommendation).toBeUndefined()
+  })
+
+  it('keeps a guess and a typed answer, and grades typed answers with the note at the end', async () => {
+    const ws = new Workspace()
+    ws.addDoc('notes.pdf', bytes(1))
+    const topic = ws.activeTopic!
+    const grade: Grade = { verdict: 'partly', feedback: 'Missed the factor 3.' }
+    const { api, recommended } = fakeQuizApi('Go over the power rule.', [null, grade])
+    const typed = { kind: 'typed' as const, question: 'd/dx of $x^3$?', choices: [], answer: -1, explanation: 'Power rule.', model_answer: '$3x^2$' }
+    topic.draft = 'Quiz me'
+    await ws.ask(topic.id, undefined, async function* () {
+      yield { type: 'quiz' as const, quiz: { title: 'D', questions: [written.questions[0], typed] } }
+    })
+    const message = chatOf(topic).messages[1]
+
+    // A guess before the choices is kept once, and does not answer the question.
+    await ws.typeQuiz(topic.id, message.id, 0, ' 2x ', api)
+    await ws.typeQuiz(topic.id, message.id, 0, 'x', api)
+    expect(message.quiz!.typed).toEqual(['2x', null])
+    await ws.answerQuiz(topic.id, message.id, 0, 1, api)
+    // A typed question takes no pick, and an empty answer does not count.
+    await ws.answerQuiz(topic.id, message.id, 1, 0, api)
+    await ws.typeQuiz(topic.id, message.id, 1, '  ', api)
+    expect(recommended).toEqual([])
+
+    // All right on the choices, but a typed answer still gets graded.
+    await ws.typeQuiz(topic.id, message.id, 1, 'x^2', api)
+    expect(recommended).toHaveLength(1)
+    expect(recommended[0].quiz).toMatchObject({ picked: [1, null], typed: ['2x', 'x^2'] })
+    expect(message.quiz).toMatchObject({ grades: [null, grade], recommendation: 'Go over the power rule.', reviewing: undefined })
+    await ws.typeQuiz(topic.id, message.id, 1, 'changed', api)
+    expect(message.quiz!.typed![1]).toBe('x^2')
+  })
+
+  it('sends the typed-question share only when it is not the default', async () => {
+    const ws = new Workspace()
+    ws.addDoc('notes.pdf', bytes(1))
+    const topic = ws.activeTopic!
+    const requests: AskRequest[] = []
+    const stream = async function* (request: AskRequest) {
+      requests.push(request)
+      yield { type: 'text' as const, text: 'ok' }
+    }
+    topic.draft = 'one'
+    await ws.ask(topic.id, undefined, stream)
+    setTypedQuizShare(0.2)
+    topic.draft = 'two'
+    await ws.ask(topic.id, undefined, stream)
+    setTypedQuizShare(0.4)
+    expect(requests.map((r) => r.typed_share)).toEqual([undefined, 0.2])
   })
 
   it('says so when the note on what to review could not be written', async () => {
@@ -926,6 +1037,7 @@ describe('Workspace saving', () => {
       status: async () => ready('srv1'),
     })
     ws.pages[doc.id] = 12
+    ws.zooms[doc.id] = 1.5
     chatOf(topic).mode = 'socratic'
     topic.draft = 'half a question'
     chatOf(topic).messages.push(
@@ -976,7 +1088,8 @@ describe('Workspace saving', () => {
     expect(json).not.toContain('BIG')
     expect(json).not.toContain('PAGETEXT')
     expect(json).not.toContain('half a question')
-    expect(json).toContain('data:small')
+    // Nor the chip's thumbnail.
+    expect(json).not.toContain('data:small')
   })
 
   it('saves the scope and conventions of a topic and sends them with every question', async () => {
@@ -1063,6 +1176,7 @@ describe('Workspace saving', () => {
     expect(chatOf(back.activeTopic!).mode).toBe('socratic')
     expect(back.activeDoc?.data).toEqual(bytes(1, 2))
     expect(back.pages[doc.id]).toBe(12)
+    expect(back.zooms[doc.id]).toBe(1.5)
     // An answer still arriving is saved without what had arrived, so it isn't saved for every piece.
     expect(json.topics[0].chats[0].messages[2]).toEqual({ id: 'b', role: 'assistant', text: '', status: 'streaming' })
     expect(chatOf(back.activeTopic!).messages.map((m) => m.text)).toEqual(['', 'What do you see?', 'The answer stopped when the app was closed.'])
@@ -1071,8 +1185,8 @@ describe('Workspace saving', () => {
     expect(chatOf(back.activeTopic!).messages[0].context).toMatchObject({
       docId: doc.id,
       page: 3,
-      thumbnail: 'data:small',
     })
+    expect(chatOf(back.activeTopic!).messages[0].context?.thumbnail).toBeUndefined()
     expect(topic.id).toBe(back.activeTopicId)
 
     // Indexing is followed by asking the backend, without uploading again.
@@ -1134,6 +1248,51 @@ describe('Workspace saving', () => {
     expect(back.activeTopic?.docIds).toEqual([doc.id])
     expect(back.activeTopic?.activeDocId).toBe(doc.id)
     expect(back.docs[again.id]).toBeUndefined()
+  })
+
+  it('uploads a PDF again after its upload failed, since it is not saved until it is uploaded', async () => {
+    vi.useFakeTimers()
+    try {
+      const ws = new Workspace()
+      const doc = ws.addDoc('notes.pdf', bytes(1))
+      let uploads = 0
+      const api = {
+        upload: async () => {
+          if (++uploads < 3) throw new Error('Backend down')
+          return { id: 'srv', status: 'ready', pages_done: 1, page_count: 1 } as IndexStatus
+        },
+        status: async () => ({ id: 'srv', status: 'ready', pages_done: 1, page_count: 1 }) as IndexStatus,
+      }
+      await ws.index(doc.id, api)
+      expect(ws.isUnsaved(doc.id)).toBe(true)
+      expect(ws.snapshot().topics[0].docs).toEqual([])
+      // Tried again on its own after a moment...
+      await vi.advanceTimersByTimeAsync(Workspace.UPLOAD_RETRY_MS[0])
+      expect(uploads).toBe(2)
+      // ...and by hand from the tab.
+      await ws.retryIndex(doc.id, api)
+      expect(uploads).toBe(3)
+      expect(ws.isUnsaved(doc.id)).toBe(false)
+      expect(ws.snapshot().topics[0].docs).toMatchObject([{ serverId: 'srv' }])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('gives back a PDF\'s bytes only when the backend has a copy', async () => {
+    const ws = new Workspace()
+    const doc = ws.addDoc('notes.pdf', bytes(1))
+    ws.dropPdf(doc.id)
+    expect(ws.docs[doc.id].data).toBeDefined()
+    await ws.index(doc.id, {
+      upload: async () => ({ id: 'srv', status: 'ready', pages_done: 1, page_count: 1 }),
+      status: async () => ({ id: 'srv', status: 'ready', pages_done: 1, page_count: 1 }),
+    })
+    ws.dropPdf(doc.id)
+    expect(ws.docs[doc.id].data).toBeUndefined()
+    ws.pdfApi = async () => bytes(1)
+    await ws.loadPdf(doc.id)
+    expect(ws.docs[doc.id].data).toEqual(bytes(1))
   })
 
   it('tries indexing again when asked after it failed', async () => {
@@ -1560,7 +1719,7 @@ describe('Workspace register', () => {
     const { ws, forgotten } = workspace()
     ws.addDoc('notes.pdf', bytes(1))
     const topic = ws.activeTopic!
-    ws.quizApi = { recommend: async () => 'Review the power rule.' }
+    ws.quizApi = { recommend: async () => ({ text: 'Review the power rule.', grades: [] }) }
     topic.draft = 'Quiz me'
     await ws.ask(topic.id, undefined, async function* () {
       yield { type: 'quiz' as const, quiz: structuredClone(written) }
@@ -1633,5 +1792,34 @@ describe('Workspace flashcards', () => {
     const topic = ws.activeTopic!
     ws.deleteTopic(topic.id)
     expect(forgotten).toEqual([topic.id])
+  })
+})
+
+describe('Settings in the saved workspace', () => {
+  it('saves the settings with the workspace and brings them back in another browser', async () => {
+    const { settings, setModel, setTheme } = await import('./settings.svelte')
+    const { quizMask, setHideQuizChoices } = await import('./quizMask.svelte')
+    setModel('claude-sonnet-5-5')
+    setTheme('dark')
+    setHideQuizChoices(false)
+    const ws = new Workspace()
+    ws.setIndexTitles(false)
+    const saved = JSON.parse(JSON.stringify(ws.snapshot()))
+    expect(saved.settings).toMatchObject({ model: 'claude-sonnet-5-5', theme: 'dark', hideQuizChoices: false, sourceNames: 'file' })
+
+    // Another browser, with its own picks, takes the saved ones.
+    setModel('claude-opus-5-5')
+    setTheme('light')
+    setHideQuizChoices(true)
+    const other = new Workspace()
+    other.setIndexTitles(true)
+    other.restore({ ...saved, settings: { ...saved.settings, effort: 'nonsense' } })
+    expect(settings.model).toBe('claude-sonnet-5-5')
+    expect(settings.theme).toBe('dark')
+    expect(settings.effort).not.toBe('nonsense')
+    expect(quizMask.hideChoices).toBe(false)
+    expect(other.indexTitles).toBe(false)
+    setTheme('system')
+    setHideQuizChoices(true)
   })
 })

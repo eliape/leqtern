@@ -3,7 +3,9 @@ import { tick } from 'svelte'
 import { describe, expect, it, vi } from 'vitest'
 import ChatPanel from './ChatPanel.svelte'
 import type { PageContext } from './context'
+import { setHideQuizChoices } from './quizMask.svelte'
 import { chatOf, Workspace } from './workspace.svelte'
+import { setModel } from './settings.svelte'
 
 function setup() {
   const workspace = new Workspace()
@@ -174,7 +176,7 @@ describe('ChatPanel', () => {
   })
 
   it('picks the answering model from a menu below the question box and remembers it', async () => {
-    localStorage.removeItem('doc-digest.model')
+    setModel('claude-opus-5-5')
     const { workspace, panel } = setup()
     const picker = panel.getByRole('button', { name: 'Model: Opus 5.5' })
     expect(workspace.answerModel).toBe('claude-opus-5-5')
@@ -190,7 +192,7 @@ describe('ChatPanel', () => {
     expect(items.every((i) => !i.querySelector('svg'))).toBe(true)
     await fireEvent.click(items[1])
     expect(workspace.answerModel).toBe('claude-sonnet-5-5')
-    expect(localStorage.getItem('doc-digest.model')).toBe('claude-sonnet-5-5')
+    expect(localStorage.getItem('leqtern.model')).toBe('claude-sonnet-5-5')
     expect(panel.getByRole('button', { name: 'Model: Sonnet 5.5' })).toBeInTheDocument()
     // The cursor goes back to the question box, so Enter sends instead of reopening the menu,
     // even when the pick leaves the model as it was.
@@ -251,7 +253,7 @@ describe('ChatPanel', () => {
         ],
       }
     await fireEvent.input(box, { target: { value: 'Quiz me on the power rule' } })
-    workspace.quizApi = { recommend: () => new Promise<string>((resolve) => (reviewed = resolve)) }
+    workspace.quizApi = { recommend: () => new Promise<string>((resolve) => (reviewed = resolve)).then((text) => ({ text, grades: [] })) }
     await workspace.ask(topic.id, undefined, async function* () {
       yield { type: 'text' as const, text: 'Here is a quiz.' }
       yield { type: 'quiz' as const, quiz: written }
@@ -267,6 +269,11 @@ describe('ChatPanel', () => {
     // jsdom can't style KaTeX's MathML, so these questions have no maths.
     const choices = within(quiz.getByRole('group', { name: 'Choices' })).getAllByRole('button')
     expect(choices.map((c) => c.textContent?.trim())).toEqual(['A x', 'B 2x'])
+    // The choices start covered (the default setting) and can't be picked until uncovered.
+    expect(choices[0].closest('.covered')).not.toBeNull()
+    await fireEvent.click(quiz.getByRole('button', { name: 'Click to reveal' }))
+    expect(choices[0].closest('.covered')).toBeNull()
+    expect(quiz.queryByRole('button', { name: 'Click to reveal' })).not.toBeInTheDocument()
     await fireEvent.click(choices[0])
     expect(choices[0]).toHaveClass('wrong')
     expect(choices[1]).toHaveClass('right')
@@ -279,6 +286,12 @@ describe('ChatPanel', () => {
 
     await fireEvent.click(quiz.getByRole('button', { name: 'Next question' }))
     expect(quiz.getByText('Question 2 of 2')).toBeInTheDocument()
+    // The next question's choices are covered again; turning the setting off uncovers them.
+    expect(quiz.getByRole('button', { name: 'Click to reveal' })).toBeInTheDocument()
+    setHideQuizChoices(false)
+    await tick()
+    expect(quiz.queryByRole('button', { name: 'Click to reveal' })).not.toBeInTheDocument()
+    setHideQuizChoices(true)
     await fireEvent.click(quiz.getByRole('button', { name: 'A small change' }))
     expect(quiz.getByRole('status')).toHaveTextContent('Right.')
     await fireEvent.click(quiz.getByRole('button', { name: 'See results' }))
@@ -308,6 +321,82 @@ describe('ChatPanel', () => {
     expect(quiz.getByText('The power rule.')).toBeInTheDocument()
     await fireEvent.click(quiz.getByRole('button', { name: 'Hide details' }))
     expect(quiz.queryByText('Derivative of x squared?')).not.toBeInTheDocument()
+  })
+
+  it('takes a guess on the mask and a typed answer, and shows grades in the results', async () => {
+    const { workspace, topic, context, panel } = setup()
+    workspace.quizOn(topic.id, context)
+    await tick()
+    let reviewed!: () => void
+    workspace.quizApi = {
+      recommend: () =>
+        new Promise<void>((resolve) => (reviewed = resolve)).then(() => ({
+          text: 'Go over the power rule.',
+          grades: [null, { verdict: 'wrong' as const, feedback: 'The power drops by one.' }],
+        })),
+    }
+    await workspace.ask(topic.id, undefined, async function* () {
+      yield {
+        type: 'quiz' as const,
+        quiz: {
+          title: 'Powers',
+          questions: [
+            {
+              question: 'Derivative of x squared?',
+              choices: ['x', '2x'],
+              answer: 1,
+              explanation: 'The power rule.',
+              hints: ['Think of the power rule.', 'Bring the 2 down.'],
+            },
+            { kind: 'typed' as const, question: 'Derivative of x cubed?', choices: [], answer: -1, explanation: 'Again.', model_answer: '3x^2' },
+          ],
+        },
+      }
+    })
+    await tick()
+    const quiz = within(panel.getByRole('group', { name: 'Quiz: Powers' }))
+    // The lightbulb reveals the hints one at a time above the still-covered choices, the newest
+    // on top of a deck; once there are two, clicking the deck cycles through them.
+    await fireEvent.click(quiz.getByRole('button', { name: 'Show a hint' }))
+    expect(quiz.getByRole('note', { name: 'Hint' })).toHaveTextContent('Think of the power rule.')
+    await fireEvent.click(quiz.getByRole('button', { name: 'Show another hint' }))
+    const deck = () => quiz.getByRole('button', { name: /^Hint \d of 2/ })
+    expect(deck()).toHaveTextContent('Hint 2 of 2 Bring the 2 down.')
+    expect(quiz.getByRole('button', { name: 'No more hints' })).toBeDisabled()
+    await fireEvent.click(deck())
+    expect(deck()).toHaveTextContent('Hint 1 of 2 Think of the power rule.')
+    await fireEvent.click(deck())
+    expect(deck()).toHaveTextContent('Bring the 2 down.')
+    expect(quiz.getByRole('button', { name: 'Click to reveal' })).toBeInTheDocument()
+    const guess = quiz.getByLabelText('Your guess')
+    await fireEvent.input(guess, { target: { value: '2x' } })
+    // Clicking in the box does not uncover the choices; Enter does, keeping the guess.
+    await fireEvent.click(guess)
+    expect(quiz.getByRole('button', { name: 'Click to reveal' })).toBeInTheDocument()
+    await fireEvent.keyDown(guess, { key: 'Enter' })
+    expect(quiz.queryByLabelText('Your guess')).not.toBeInTheDocument()
+    await fireEvent.click(quiz.getByRole('button', { name: '2x' }))
+    expect(quiz.getByRole('status')).toHaveTextContent('Your guess 2x')
+    expect(deck()).toBeInTheDocument()
+    // The typed question has no hints, so no lightbulb.
+    await fireEvent.click(quiz.getByRole('button', { name: 'Next question' }))
+
+    expect(quiz.queryByRole('button', { name: /hint/ })).not.toBeInTheDocument()
+    const answer = quiz.getByLabelText('Your answer')
+    expect(quiz.getByRole('button', { name: 'Submit' })).toBeDisabled()
+    await fireEvent.input(answer, { target: { value: 'x^2' } })
+    await fireEvent.click(quiz.getByRole('button', { name: 'Submit' }))
+    // The model answer shows at once; grading waits for the end.
+    expect(quiz.getByRole('status')).toHaveTextContent('You wrote x^2')
+    expect(quiz.getByRole('status')).toHaveTextContent('Model answer 3x^2')
+    await fireEvent.click(quiz.getByRole('button', { name: 'See results' }))
+    expect(quiz.getByText('Grading your answers…')).toBeInTheDocument()
+    expect(quiz.getByRole('img', { name: 'You got 1 of 2 right' })).toBeInTheDocument()
+    reviewed()
+    await vi.waitFor(() => expect(quiz.getByText('Go over the power rule.')).toBeInTheDocument())
+    await fireEvent.click(quiz.getByRole('button', { name: 'Details' }))
+    expect(quiz.getByText('Not right. The power drops by one.')).toBeInTheDocument()
+    expect(quiz.getByText('Used 2 hints')).toBeInTheDocument()
   })
 
   it('switches the mode from the menu on the left below the question box', async () => {
@@ -343,12 +432,24 @@ describe('ChatPanel', () => {
     const notes = topic.docIds[0]
     chatOf(topic).messages.push({ id: 'q', role: 'user', text: 'Where?', context })
     chatOf(topic).messages.push({ id: 'a', role: 'assistant', text: 'It is defined in (notes.pdf, p. 7), see also (p. 8).', status: 'done' })
-    await fireEvent.click(await panel.findByRole('link', { name: /^notes\.pdf,\sp\.\s7$/ }))
+    await fireEvent.click(await panel.findByRole('link', { name: 'notes.pdf, p. 7' }))
     expect(onreveal).toHaveBeenLastCalledWith({ docId: notes, page: 7 })
     // A page alone points into the PDF the question was asked in.
-    await fireEvent.click(panel.getByRole('link', { name: /^p\.\s8$/ }))
+    await fireEvent.click(panel.getByRole('link', { name: 'notes.pdf, p. 8' }))
     expect(onreveal).toHaveBeenLastCalledWith({ docId: notes, page: 8 })
     expect(workspace.docs[notes]).toBeDefined()
+  })
+
+  it("names a source a step read by its title, with a book icon to its pages", async () => {
+    const { workspace, topic, onreveal, panel } = setup()
+    const notes = topic.docIds[0]
+    workspace.indexing[notes] = { status: 'ready', title: 'Lecture 4: Circuits' } as never
+    chatOf(topic).messages.push({ id: 'q', role: 'user', text: 'Where?' })
+    chatOf(topic).messages.push({ id: 'a', role: 'assistant', text: 'Here.', status: 'done', steps: ['Read notes.pdf, pp. 5–6'] })
+    const steps = await panel.findByRole('list', { name: 'Looked up' })
+    expect(steps.textContent).toContain('Read Lecture 4: Circuits')
+    await fireEvent.click(within(steps).getByRole('button', { name: 'notes.pdf, pp. 5–6' }))
+    expect(onreveal).toHaveBeenLastCalledWith({ docId: notes, page: 5 })
   })
 
   it('follows a streaming answer only while the reader is at the bottom', async () => {

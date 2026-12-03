@@ -5,7 +5,7 @@ from pdfs import filler, make_pdf
 from leqtern.ask import AskRequest, Turn, build_messages, stream_answer
 from leqtern.hints import Hints, OpenCard
 from leqtern.index import ChunkRecord, DocIndex, Entry, Section
-from leqtern.library import Library
+from leqtern.library import DocInfo, Library, PageInfo
 from leqtern.quiz import QuizRecord
 from leqtern.tools import Toolbox, ToolError, TopicDoc, catalogue, overview, terms
 from leqtern.usage import UsageLog
@@ -108,6 +108,33 @@ async def test_reads_text_pages_as_text_and_scanned_pages_as_images(topic) -> No
     # The image only: the extracted text of a page asked for as an image is left out.
     assert [b["type"] for b in with_images] == ["text", "image"]
     assert topic.pages_read == [("D2", 4), ("D2", 5), ("D2", 4)]
+
+
+async def test_says_when_a_text_page_leaves_out_figures_or_drawings(tmp_path) -> None:
+    library = Library(tmp_path)
+    pages = [filler(f"circuits {n}") for n in range(1, 4)]
+    doc = await library.add(make_pdf(pages, drawn={2}), "circuits.pdf")
+    index = DocIndex(
+        doc_id=doc.id,
+        page_count=3,
+        labels=[None] * 3,
+        complete=True,
+        entries=[
+            Entry(kind="figure", name="Figure 1.3", description="an RC circuit", pages=[3]),
+            Entry(kind="term", name="capacitor", description="stores charge", pages=[1, 3]),
+        ],
+    )
+    toolbox = Toolbox(library, [TopicDoc("D1", doc, index, {"status": "ready"})])
+    first, drawn, named = await toolbox.run("read_pages", {"doc": "D1", "pages": [1, 2, 3]})
+    assert "[" not in first["text"]
+    assert drawn["text"].endswith(
+        "[This page has pictures or drawings, which the text above leaves out or garbles. If "
+        "they matter, read it again with images.]"
+    )
+    assert "[This page has Figure 1.3, which" in named["text"]
+    # Pages read as images need no note.
+    images = await toolbox.run("read_pages", {"doc": "D1", "pages": [2], "images": True})
+    assert all("leaves out" not in b.get("text", "") for b in images)
 
 
 async def test_tells_the_model_what_went_wrong(topic) -> None:
@@ -408,3 +435,24 @@ async def test_no_quiz_in_a_socratic_session(topic) -> None:
 
     assert [e["type"] for e in events] == ["step", "text", "done"]
     assert client.requests[1]["messages"][-1]["content"][0]["is_error"]
+
+
+def test_search_counts_each_documents_words_once(monkeypatch):
+    from leqtern import tools
+
+    tools._PAGE_TERMS.clear()
+    calls = []
+    real = tools.terms
+    monkeypatch.setattr(tools, "terms", lambda text: calls.append(text) or real(text))
+    info = DocInfo(
+        id="cachedoc",
+        name="a.pdf",
+        page_count=2,
+        pages=[PageInfo(1, None, "derivatives of functions"), PageInfo(2, None, "integrals")],
+    )
+    doc = TopicDoc("D1", info, None, {})
+    first = tools.search_pages([doc], ["derivative"], "derivative")
+    counted = len(calls)
+    second = tools.search_pages([doc], ["derivative"], "derivative")
+    assert first == second and first
+    assert len(calls) == counted  # the pages were not split into words again

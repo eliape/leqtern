@@ -8,3 +8,12 @@ if (!Element.prototype.animate) {
     return animation as unknown as Animation
   }
 }
+
+// jsdom has no ResizeObserver, and lays nothing out, so nothing would ever be resized.
+if (!globalThis.ResizeObserver) {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+}

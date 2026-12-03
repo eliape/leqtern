@@ -6,12 +6,23 @@
   // A box with a lid.
   const ARCHIVE_ICON = 'M3 4h18v4H3zM5 8v12h14V8M10 12h4'
   import { marquee } from './marquee'
+  import { confirmDeleteTopic } from './deleteTopic'
+  import DiscussionsDialog from './DiscussionsDialog.svelte'
+  import SourcesDialog from './SourcesDialog.svelte'
+  import SourceFilterMenu from './SourceFilterMenu.svelte'
+  import { listedSources } from './sources'
+  import SourceCard from './SourceCard.svelte'
+  import { CardHover } from './cardHover.svelte'
   import { chatOf, chatTitle, discussions, type Workspace } from './workspace.svelte'
 
   type Props = {
     workspace: Workspace
-    /** Whether the sidebar is expanded. When closed, a narrow strip with the two buttons remains. */
+    /** Whether the sidebar is showing, either peeking (hovered) or pinned. Hidden, it is gone entirely. */
     open?: boolean
+    /** Pinned by its button: opaque and without a shadow, and it stays until unpinned. */
+    pinned?: boolean
+    /** Called as the pointer comes into and leaves the sidebar, so a peek can end when it leaves. */
+    onhover?: (inside: boolean) => void
     /** Called when a discussion is picked, to show it in the chat. */
     onopenchat?: () => void
     /** Whether the chat is showing. Only then is its discussion marked as the open one. */
@@ -28,7 +39,9 @@
 
   let {
     workspace,
-    open = $bindable(true),
+    open = false,
+    pinned = false,
+    onhover,
     onopenchat,
     chatOpen = false,
     onopensettings,
@@ -37,55 +50,34 @@
     onopenflashcards,
   }: Props = $props()
 
-  // Archived topics are listed apart, in their own section above Settings.
+  // Archived topics are listed in Settings, under Archive.
   const shown = $derived(workspace.topics.filter((t) => !t.archived))
   const archived = $derived(workspace.topics.filter((t) => t.archived))
-  // The Archive button opens a dialog listing them, like the Settings one.
-  let popup = $state(false)
-  let archiveCard = $state<HTMLElement>()
-  let archiveReturn: HTMLElement | null = null
-  function toggleArchive() {
-    archiveReturn = document.activeElement as HTMLElement | null
-    popup = !popup
-  }
-  function closeArchive() {
-    popup = false
-    archiveReturn?.focus?.()
-  }
-  $effect(() => {
-    if (popup) archiveCard?.focus()
-  })
-  // Nothing left in it: close it.
-  $effect(() => {
-    if (popup && archived.length === 0) popup = false
-  })
-
   // A topic's discussions slide open and shut, quickly, unless motion is reduced.
   const listSlide = () => ({
     duration: typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 150,
   })
 
-  // On collapse the contents stay until the sidebar has narrowed, so they slide away with it.
-  const SLIDE_MS = 200
-  let lingering = $state(false)
-  let wasOpen = open
-  $effect(() => {
-    if (open) {
-      wasOpen = true
-      lingering = false
-      return
-    }
-    if (!wasOpen) return
-    wasOpen = false
-    const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
-    lingering = true
-    const timer = setTimeout(() => (lingering = false), reduced ? 0 : SLIDE_MS)
-    return () => clearTimeout(timer)
-  })
-  const expanded = $derived(open || lingering)
+  const expanded = $derived(open)
 
   // The topic or discussion whose actions menu (the three dots) is open.
   let menuId = $state<string>()
+
+  // The card beside the sidebar for the discussion or source under the pointer: its full title,
+  // and when it was last chatted in or what kind of document it is.
+  let sidebar: HTMLElement | undefined = $state()
+  const card = new CardHover()
+  function showCard(id: string, row: HTMLElement) {
+    card.show(id, () => {
+      const box = row.getBoundingClientRect()
+      return { x: (sidebar?.getBoundingClientRect().right ?? box.right) + 8, y: box.top + box.height / 2 }
+    })
+  }
+  const closeCard = () => card.close()
+  $effect(() => {
+    if (!expanded || menuId) card.close()
+  })
+  $effect(() => () => card.clear())
 
   function closeMenu(event: Event) {
     const target = event.target as Element | null
@@ -93,11 +85,16 @@
   }
 
   let renamingId = $state<string>()
+  // What is being renamed: a topic, or one of the open topic's discussions or sources.
+  let renamingKind = $state<'topic' | 'chat' | 'doc'>('topic')
+  let renamingTopic: string | undefined
   let draft = $state('')
   let renameInput = $state<HTMLInputElement>()
 
-  async function startRename(id: string, name: string) {
+  async function startRename(id: string, name: string, kind: 'topic' | 'chat' | 'doc' = 'topic', topicId?: string) {
     renamingId = id
+    renamingKind = kind
+    renamingTopic = topicId
     draft = name
     await tick()
     renameInput?.select()
@@ -115,6 +112,14 @@
     const creating = id !== undefined && id === creatingId
     creatingId = undefined
     if (!id) return
+    if (renamingKind === 'chat') {
+      if (save && renamingTopic) workspace.renameChat(renamingTopic, id, draft)
+      return
+    }
+    if (renamingKind === 'doc') {
+      if (save) workspace.renameDoc(id, draft)
+      return
+    }
     if (creating && !save) {
       // Cancelling a new topic takes the placeholder away again and leaves the sidebar as it was.
       workspace.deleteTopic(id)
@@ -123,7 +128,6 @@
     }
     if (save) workspace.renameTopic(id, draft)
     // A new topic is ready once it is named: get out of the way of the PDF.
-    if (creating) open = false
   }
 
   /** Take a PDF out of its topic. Unlike closing its tab, the model no longer sees it. */
@@ -133,28 +137,50 @@
     if (confirm(`Delete “${name}” from this topic? The chat will no longer draw on it.${stays}`)) workspace.removeDoc(id)
   }
 
-  function remove(id: string, name: string) {
-    const topic = workspace.topics.find((t) => t.id === id)
-    const pdfs = topic?.docIds.length ?? 0
-    const chats = topic ? discussions(topic).length : 0
-    if (!pdfs && !chats) return workspace.deleteTopic(id)
-    const discussed = chats === 1 ? ' and its discussion' : chats ? ` and its ${chats} discussions` : ''
-    const closed = pdfs === 1 ? 'close its PDF' : pdfs ? `close its ${pdfs} PDFs` : ''
-    const question = closed && discussed ? `“${name}”${discussed}, and ${closed}` : `“${name}”${discussed}${closed && ` and ${closed}`}`
-    if (confirm(`Delete ${question}?`)) workspace.deleteTopic(id)
-  }
+  const remove = (id: string, name: string) => confirmDeleteTopic(workspace, id, name)
 
   function openChat(topicId: string, chatId: string) {
     workspace.selectTopic(topicId)
     workspace.selectChat(topicId, chatId)
-    // Picked: get out of the way and show it.
-    open = false
     onopenchat?.()
   }
 
+  // Past this many, the list ends in "View all", which opens every discussion in a dialog.
+  const MAX_LISTED = 9
+  let allDiscussionsFrom = $state<string>()
+  let allSourcesFrom = $state<string>()
+
+  // The funnel on the Sources header opens a card beside the sidebar: which types to show, and the order.
+  let filter = $state<{ topicId: string; x: number; y: number; keyboard: boolean }>()
+  let filterButton: HTMLElement | undefined
+  function toggleFilter(event: MouseEvent, topicId: string) {
+    if (filter) return closeFilter()
+    filterButton = event.currentTarget as HTMLElement
+    const box = filterButton.getBoundingClientRect()
+    const right = sidebar?.getBoundingClientRect().right ?? box.right
+    card.close()
+    filter = { topicId, x: right + 6, y: box.top - 4, keyboard: event.detail === 0 }
+  }
+  function closeFilter(refocus = false) {
+    filter = undefined
+    if (refocus) filterButton?.focus()
+  }
+  $effect(() => {
+    if (!expanded) filter = undefined
+  })
+  $effect(() => {
+    if (!filter) return
+    const outside = (event: PointerEvent) => {
+      const target = event.target as Element | null
+      if (!target?.closest?.('.sidebar-popup, .source-filter-button')) closeFilter()
+    }
+    window.addEventListener('pointerdown', outside, true)
+    return () => window.removeEventListener('pointerdown', outside, true)
+  })
+  const filterTopic = $derived(filter && workspace.topics.find((t) => t.id === filter?.topicId))
+
   function newDiscussion(topicId: string) {
     workspace.newChat(topicId)
-    open = false
     onopenchat?.()
   }
 
@@ -163,8 +189,6 @@
   }
 
   async function newTopic() {
-    // The list (and so the name box) is hidden while collapsed.
-    open = true
     topicBeforeCreating = workspace.activeTopicId
     const topic = workspace.createTopic()
     creatingId = topic.id
@@ -172,35 +196,48 @@
   }
 </script>
 
-<svelte:window onpointerdown={closeMenu} onkeydown={(e) => e.key === 'Escape' && ((menuId = undefined), popup && closeArchive())} />
+<svelte:window
+  onpointerdown={closeMenu}
+  onkeydown={(e) => {
+    if (e.key !== 'Escape') return
+    menuId = undefined
+    if (filter) closeFilter(true)
+  }}
+/>
 
-<aside class="topics-sidebar" class:closed={!open} id="topics-sidebar" aria-label="Topics">
+<aside
+  bind:this={sidebar}
+  class="topics-sidebar"
+  class:closed={!open}
+  class:pinned
+  id="topics-sidebar"
+  aria-label="Topics"
+  inert={!open}
+  onscrollcapture={() => {
+    closeCard()
+    closeFilter()
+  }}
+  onpointerenter={() => onhover?.(true)}
+  onpointerleave={() => onhover?.(false)}
+>
+  <!-- The sidebar button itself stays in the corner above this, outside the sidebar, so it never moves. -->
   <div class="top">
-    {#if expanded}<h1 class="fade">Leqtern</h1>{/if}
-    <button
-      type="button"
-      class="toggle"
-      aria-label={open ? 'Hide topics' : 'Show topics'}
-      aria-expanded={open}
-      aria-controls="topics-list"
-      onclick={() => (open = !open)}>☰</button
-    >
+    <h1>Leqtern</h1>
   </div>
 
-  <button type="button" class="new" aria-label="New topic" title="New topic" onclick={newTopic}>
+  <button type="button" class="new new-topic" aria-label="New topic" onclick={newTopic}>
     <span class="plus" aria-hidden="true">＋</span>
-    {#if expanded}<span class="fade">New topic</span>{/if}
+    <span>New topic</span>
   </button>
 
   {#if expanded}
-    <div id="topics-list" class="list fade">
-      <h2>Topics</h2>
+    <div id="topics-list" class="list">
 
       {#if shown.length === 0 && archived.length === 0}
         <p class="hint">Topics group the PDFs you study together, like lecture notes, old exams and the course book.</p>
       {/if}
 
-      <ul>
+      <ul aria-label="Topics">
         {#each shown as topic (topic.id)}
           <li class:active={topic.id === workspace.activeTopicId}>
             {#if renamingId === topic.id}
@@ -223,9 +260,7 @@
                 type="button"
                 class="topic"
                 aria-current={topic.id === workspace.activeTopicId ? 'true' : undefined}
-                title="Double-click to rename"
                 onclick={() => workspace.selectTopic(topic.id)}
-                ondblclick={() => startRename(topic.id, topic.name)}
               >
                 <span class="name" use:marquee><span>{topic.name}</span></span>
                 <span class="count">{topic.docIds.length}</span>
@@ -304,10 +339,14 @@
               {/if}
             {/if}
           </li>
-          {#if topic.id === workspace.activeTopicId && renamingId !== topic.id}
+          {#if topic.id === workspace.activeTopicId && !(renamingId === topic.id && renamingKind === 'topic')}
             {@const listed = discussions(topic)}
+            {@const visible = listed.length > MAX_LISTED ? listed.slice(0, MAX_LISTED) : listed}
             {@const discussionsOpen = topic.discussionsOpen !== false}
             {@const sourcesOpen = !!topic.sourcesOpen}
+            {@const sourceIds = listedSources(workspace, topic)}
+            {@const visibleSources = sourceIds.length > MAX_LISTED ? sourceIds.slice(0, MAX_LISTED) : sourceIds}
+            {@const filtered = !!topic.sourceView?.hidden?.length}
             <!-- The open topic's discussions, on a soft line that forks out to each title. -->
             <li class="discussions" transition:slide={listSlide()}>
               <h3>
@@ -318,8 +357,8 @@
                   aria-expanded={discussionsOpen}
                   onclick={() => (topic.discussionsOpen = !discussionsOpen)}
                 >
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
                   Discussions
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
                 </button>
               </h3>
               {#if discussionsOpen}
@@ -333,16 +372,38 @@
                     </button>
                   </div>
                 </li>
-                {#each listed as chat (chat.id)}
+                {#each visible as chat (chat.id)}
                   {@const title = chatTitle(chat)}
                   {@const current = chatOpen && chat.id === chatOf(topic).id}
                   <li class="discussion">
-                    <div class="row" class:active={current}>
+                    {#if renamingId === chat.id}
+                      <form
+                        class="rename"
+                        onsubmit={(e) => {
+                          e.preventDefault()
+                          finishRename(true)
+                        }}
+                      >
+                        <input
+                          bind:this={renameInput}
+                          bind:value={draft}
+                          aria-label="Discussion name"
+                          onblur={() => finishRename(true)}
+                          onkeydown={(e) => e.key === 'Escape' && finishRename(false)}
+                        />
+                      </form>
+                    {:else}
+                    <div
+                      class="row"
+                      class:active={current}
+                      role="presentation"
+                      onpointerenter={(e) => showCard(chat.id, e.currentTarget)}
+                      onpointerleave={() => card.leave()}
+                    >
                       <button
                         type="button"
                         class="topic"
                         aria-current={current ? 'true' : undefined}
-                        {title}
                         onclick={() => openChat(topic.id, chat.id)}
                       >
                         <span class="name" use:marquee><span>{title}</span></span>
@@ -364,6 +425,17 @@
                           <button
                             type="button"
                             role="menuitem"
+                            onclick={() => {
+                              menuId = undefined
+                              startRename(chat.id, title, 'chat', topic.id)
+                            }}
+                          >
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" /></svg>
+                            Rename
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
                             class="danger"
                             onclick={() => {
                               menuId = undefined
@@ -376,8 +448,18 @@
                         </div>
                       {/if}
                     </div>
+                    {/if}
                   </li>
                 {/each}
+                {#if visible.length < listed.length}
+                  <li class="discussion">
+                    <div class="row">
+                      <button type="button" class="topic view-all" onclick={() => (allDiscussionsFrom = topic.id)}>
+                        <span class="name">View all</span>
+                      </button>
+                    </div>
+                  </li>
+                {/if}
               </ul>
               {/if}
             </li>
@@ -391,8 +473,21 @@
                   aria-expanded={sourcesOpen}
                   onclick={() => (topic.sourcesOpen = !sourcesOpen)}
                 >
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
                   Sources
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+                </button>
+                <!-- Shows on hover, and stays while its card is open or some types are hidden. -->
+                <button
+                  type="button"
+                  class="source-filter-button"
+                  class:pressed={filter?.topicId === topic.id}
+                  class:filtered
+                  aria-label="Filter sources"
+                  aria-haspopup="menu"
+                  aria-expanded={filter?.topicId === topic.id}
+                  onclick={(e) => toggleFilter(e, topic.id)}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7.5V19l-4-2v-4.5z" /></svg>
                 </button>
               </h3>
               {#if sourcesOpen}
@@ -406,20 +501,34 @@
                     </button>
                   </div>
                 </li>
-                {#each topic.docIds as id (id)}
-                  {@const name = workspace.docs[id]?.name ?? ''}
-                  {@const isOpen = topic.openDocIds.includes(id)}
+                {#each visibleSources as id (id)}
+                  {@const name = workspace.docName(id)}
                   <li class="discussion">
-                    <div class="row" class:active={isOpen && id === topic.activeDocId}>
-                      <button
-                        type="button"
-                        class="topic"
-                        aria-current={isOpen && id === topic.activeDocId ? 'true' : undefined}
-                        title={isOpen ? name : `${name} (closed, click to open)`}
-                        onclick={() => workspace.openDoc(id)}
+                    {#if renamingId === id}
+                      <form
+                        class="rename"
+                        onsubmit={(e) => {
+                          e.preventDefault()
+                          finishRename(true)
+                        }}
                       >
+                        <input
+                          bind:this={renameInput}
+                          bind:value={draft}
+                          aria-label="Source name"
+                          onblur={() => finishRename(true)}
+                          onkeydown={(e) => e.key === 'Escape' && finishRename(false)}
+                        />
+                      </form>
+                    {:else}
+                    <div
+                      class="row"
+                      role="presentation"
+                      onpointerenter={(e) => showCard(id, e.currentTarget)}
+                      onpointerleave={() => card.leave()}
+                    >
+                      <button type="button" class="topic" onclick={() => workspace.openDoc(id)}>
                         <span class="name" use:marquee><span>{name}</span></span>
-                        {#if isOpen}<span class="open-mark" role="img" aria-label="Open"></span>{/if}
                       </button>
                       <button
                         type="button"
@@ -438,6 +547,17 @@
                           <button
                             type="button"
                             role="menuitem"
+                            onclick={() => {
+                              menuId = undefined
+                              startRename(id, name, 'doc')
+                            }}
+                          >
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" /></svg>
+                            Rename
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
                             class="danger"
                             onclick={() => {
                               menuId = undefined
@@ -450,8 +570,24 @@
                         </div>
                       {/if}
                     </div>
+                    {/if}
                   </li>
                 {/each}
+                {#if sourceIds.length === 0 && filtered}
+                  <li class="discussion">
+                    <div class="row"><span class="topic view-all"><span class="name">All hidden by the filter</span></span></div>
+                  </li>
+                {/if}
+                <!-- Counted before filtering, so a filter never takes the way to the rest away. -->
+                {#if topic.docIds.length > MAX_LISTED}
+                  <li class="discussion">
+                    <div class="row">
+                      <button type="button" class="topic view-all" onclick={() => (allSourcesFrom = topic.id)}>
+                        <span class="name">View all</span>
+                      </button>
+                    </div>
+                  </li>
+                {/if}
               </ul>
               {/if}
             </li>
@@ -462,22 +598,7 @@
   {/if}
 
   <!-- At the bottom, in the same fixed cell as the plus, so they stay put in the collapsed strip too. -->
-  <button
-    type="button"
-    class="new settings archive-button"
-    aria-label="Archive"
-    aria-haspopup="dialog"
-    aria-expanded={popup}
-    title="Archive"
-    onclick={toggleArchive}
-  >
-    <span class="plus" aria-hidden="true">
-      <svg viewBox="0 0 24 24"><path d={ARCHIVE_ICON} /></svg>
-    </span>
-    {#if expanded}<span class="fade">Archive</span>{/if}
-    {#if expanded && archived.length}<span class="fade archive-count">{archived.length}</span>{/if}
-  </button>
-  <button type="button" class="new settings" aria-label="Settings" title="Settings" onclick={() => onopensettings?.()}>
+  <button type="button" class="new settings" aria-label="Settings" onclick={() => onopensettings?.()}>
     <span class="plus" aria-hidden="true">
       <svg viewBox="0 0 24 24">
         <circle cx="12" cy="12" r="3" />
@@ -486,86 +607,94 @@
         />
       </svg>
     </span>
-    {#if expanded}<span class="fade">Settings</span>{/if}
+    <span>Settings</span>
   </button>
 </aside>
 
-{#if popup}
-  <!-- The archived topics: open one, bring it back, or delete it. Pressing the backdrop closes it, like Settings. -->
-  <div class="archive-backdrop" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && closeArchive()}>
-    <div bind:this={archiveCard} class="archive-popup" role="dialog" aria-modal="true" aria-labelledby="archive-title" tabindex="-1">
-      <header>
-        <h2 id="archive-title">Archive</h2>
-        <button type="button" class="chrome-button close" aria-label="Close archive" onclick={closeArchive}>×</button>
-      </header>
-      <ul>
-        {#each archived as topic (topic.id)}
-          <li class:active={topic.id === workspace.activeTopicId}>
-            <button
-              type="button"
-              class="topic"
-              aria-current={topic.id === workspace.activeTopicId ? 'true' : undefined}
-              title={topic.name}
-              onclick={() => {
-                workspace.selectTopic(topic.id)
-                closeArchive()
-              }}
-            >
-              <span class="name" use:marquee><span>{topic.name}</span></span>
-            </button>
-            <button
-              type="button"
-              class="dots"
-              aria-label={`Unarchive ${topic.name}`}
-              title="Unarchive"
-              onclick={() => workspace.unarchiveTopic(topic.id)}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v4H3zM5 8v12h14V8M12 17v-6M9 14l3-3 3 3" /></svg>
-            </button>
-            <button type="button" class="dots danger" aria-label={`Delete ${topic.name}`} title="Delete" onclick={() => remove(topic.id, topic.name)}>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v5M14 11v5" /></svg>
-            </button>
-          </li>
-        {/each}
-      </ul>
-    </div>
+{#if allDiscussionsFrom}
+  <DiscussionsDialog
+    {workspace}
+    topicId={allDiscussionsFrom}
+    onpick={(topicId, chatId) => {
+      allDiscussionsFrom = undefined
+      openChat(topicId, chatId)
+    }}
+    onclose={() => (allDiscussionsFrom = undefined)}
+  />
+{/if}
+
+{#if allSourcesFrom}
+  {@const topic = workspace.topics.find((t) => t.id === allSourcesFrom)}
+  {#if topic}
+    <SourcesDialog
+      {workspace}
+      {topic}
+      onpick={(id) => {
+        allSourcesFrom = undefined
+        workspace.openDoc(id)
+      }}
+      onclose={() => (allSourcesFrom = undefined)}
+    />
+  {/if}
+{/if}
+
+{#if filter && filterTopic}
+  <div
+    class="sidebar-popup filter-card"
+    style:left="{filter.x}px"
+    style:top="{filter.y}px"
+    role="presentation"
+    onpointerenter={() => onhover?.(true)}
+    onpointerleave={() => onhover?.(false)}
+  >
+    <SourceFilterMenu {workspace} topic={filterTopic} side="right" autofocus={filter.keyboard} onclose={() => closeFilter(true)} />
   </div>
 {/if}
 
+<SourceCard {workspace} hover={card} placement="right" onhover={(inside) => onhover?.(inside)} />
+
 <style>
   .topics-sidebar {
-    /* The room inside the collapsed strip (its width less padding and border): both icons are centred in a cell this wide. */
-    --icon-cell: calc(var(--sidebar-strip) - 0.75rem - 1px);
+    /* The plus and the icons below it sit in a cell this wide, under the sidebar button in the corner. */
+    --icon-cell: 2.25rem;
+    --row-height: 2.125rem;
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
-    /* Floats over the page rather than pushing it: the page only keeps room for the collapsed strip. */
+    /* Peeking, it floats over the page. Pinned, the page makes room for it (see App). */
     position: absolute;
     inset: 0 auto 0 0;
     z-index: 30;
-    width: 15rem;
+    width: 18rem;
     box-sizing: border-box;
-    padding: 0.5rem 0.375rem;
+    padding: 0 0.375rem 0.5rem;
     border-right: 1px solid var(--border);
-    /* Slightly see-through and blurred, so it reads as lying on top of the PDF. */
+    /* Peeking: slightly see-through and blurred, so it reads as lying on top of the PDF. */
     background: color-mix(in srgb, var(--sidebar-bg) 82%, transparent);
     backdrop-filter: blur(14px);
     box-shadow: var(--sidebar-shadow);
     overflow: hidden;
     white-space: nowrap;
-    /* Slides like the chat panel. */
+    /* Slides in from the left edge as it fades in. */
     transition:
-      width 0.2s ease,
+      transform 0.2s ease,
+      opacity 0.2s ease,
+      visibility 0.2s,
       background-color 0.2s ease,
-      backdrop-filter 0.2s ease,
       box-shadow 0.2s ease;
   }
-  /* Just wide enough for the two buttons. (Not named .sidebar: PDF.js's stylesheet styles that globally.) */
-  .topics-sidebar.closed {
-    width: var(--sidebar-strip);
+  /* Pinned: solid, flat, part of the layout like the chat. (Not named .sidebar: PDF.js's stylesheet styles that globally.) */
+  .topics-sidebar.pinned {
     background: var(--sidebar-bg);
-    backdrop-filter: blur(0);
-    box-shadow: 6px 0 28px transparent;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+  /* Starts nearly in place, so it only slides the last bit as it fades in. */
+  .topics-sidebar.closed {
+    transform: translateX(-10%);
+    opacity: 0;
+    visibility: hidden;
+    box-shadow: none;
   }
   @media (prefers-reduced-motion: reduce) {
     .topics-sidebar {
@@ -575,7 +704,7 @@
 
   /* The list keeps its full width while the sidebar opens, so it is revealed rather than reflowed. */
   .list {
-    width: calc(15rem - 0.75rem);
+    width: calc(18rem - 0.75rem);
     /* Takes what room is left between the buttons, and scrolls when the topics need more. */
     flex: 1 1 auto;
     min-height: 0;
@@ -583,22 +712,15 @@
     scrollbar-width: thin;
   }
 
-  /*
-   * The two buttons sit in the same place whether the sidebar is open or shut (the menu button at the
-   * right edge, the plus in a fixed cell at the left), and the text beside them fades out while the
-   * sidebar narrows. So when the text is finally taken away at the end, nothing moves.
-   */
-  .fade {
-    transition: opacity 0.15s ease;
-  }
-  .closed .fade {
-    opacity: 0;
-  }
-
+  /* As tall as the tab row, with room on the left for the sidebar button that sits over it. */
   .top {
     display: flex;
     flex-shrink: 0;
     align-items: center;
+    height: var(--bar-height);
+    margin-inline: -0.375rem;
+    padding-left: calc(0.375rem + var(--icon-cell));
+    border-bottom: 1px solid var(--border);
   }
 
   h1 {
@@ -606,37 +728,35 @@
     min-width: 0;
     overflow: hidden;
     margin: 0;
-    /* An indent, not a margin: a margin can't shrink, so it would shove the menu button out of the narrowing sidebar. */
-    text-indent: 0.5rem;
+    padding-left: 0.25rem;
     font-size: 1rem;
   }
 
-  .toggle,
   .new {
     border: none;
     background: none;
     color: inherit;
     font: inherit;
     cursor: pointer;
-    border-radius: 0.375rem;
-  }
-  .toggle {
-    flex-shrink: 0;
-    width: var(--icon-cell);
-    height: 2.125rem;
-    margin-left: auto;
-    padding: 0;
-    font-size: 1.1rem;
+    border-radius: var(--radius);
   }
   .new {
     display: flex;
     flex-shrink: 0;
     align-items: center;
     width: 100%;
-    height: 2.125rem;
+    /* The same height and text size as a topic row (see li > .topic). */
+    height: var(--row-height);
     padding: 0;
     overflow: hidden;
+    font-size: 0.85rem;
     text-align: left;
+  }
+  /* A little below the top bar. */
+  .new-topic {
+    margin-top: 0.375rem;
+    /* Set a little apart from the topics below it. */
+    margin-bottom: 0.625rem;
   }
   .plus {
     flex-shrink: 0;
@@ -647,7 +767,6 @@
   .settings {
     flex-shrink: 0;
     margin-top: auto;
-    font-size: 0.9rem;
   }
   .settings .plus {
     display: grid;
@@ -662,17 +781,8 @@
     stroke-linecap: round;
     stroke-linejoin: round;
   }
-  .toggle:hover,
   .new:hover {
     background: var(--hover);
-  }
-
-  h2 {
-    font-size: 0.85rem;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--muted);
-    margin: 0.75rem 0.5rem 0.25rem;
   }
 
   .hint {
@@ -693,19 +803,22 @@
     display: flex;
     align-items: center;
     margin-block: 1px;
-    border-radius: 0.375rem;
+    border-radius: var(--radius);
   }
   li:hover {
     background: var(--row-hover);
   }
   li.active {
     background: var(--selected);
-    font-weight: 600;
   }
 
   li form {
     flex: 1;
     padding: 0.25rem;
+  }
+  /* A discussion or source being renamed: the box sits where its row was. */
+  li form.rename {
+    padding: 1px 0;
   }
   li input {
     width: 100%;
@@ -725,6 +838,15 @@
     font-size: 0.85rem;
     text-align: left;
     cursor: pointer;
+  }
+
+  /* A topic's row is as tall as New topic and Settings. */
+  li > .topic {
+    align-items: center;
+    min-height: var(--row-height);
+    padding-block: 0;
+    /* The name starts level with the + of New topic and the arrows of Discussions and Sources. */
+    padding-left: 0.7rem;
   }
 
   .name {
@@ -829,86 +951,73 @@
     padding: 0 0 0.375rem 0.875rem;
     font-weight: normal;
   }
+  /* Sources follows Discussions closely: the two read as one block under the topic. */
+  li.discussions:has(+ li.sources) {
+    padding-bottom: 0;
+  }
+  li.sources h3 {
+    margin-top: 0.125rem;
+  }
   li.discussions:hover {
     background: none;
   }
-  h3 {
-    margin: 0.25rem 0 0.125rem 0.25rem;
-    font-size: 0.7rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--muted);
-  }
-  .archive-button + .settings {
-    margin-top: 0;
-  }
-  .archive-count {
-    margin-left: auto;
-    margin-right: 0.5rem;
-    font-size: 0.75rem;
-    color: var(--muted);
-  }
-  .archive-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 100;
-    display: grid;
-    place-items: center;
-    padding: 1rem;
-    background: rgb(0 0 0 / 0.35);
-  }
-  .archive-popup {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-    width: min(30rem, 100%);
-    max-height: 100%;
-    box-sizing: border-box;
-    overflow-y: auto;
-    padding: 1rem 1.25rem 1.5rem;
-    border: 1px solid var(--border);
-    border-radius: 0.75rem;
-    background: var(--surface);
-    box-shadow: 0 16px 48px rgb(0 0 0 / 0.3);
-    font-size: 0.9rem;
-    outline: none;
-  }
-  .archive-popup header {
+  /* The Sources header: its label on the left, the funnel at the right end, level with the rows' dots. */
+  li.sources h3 {
     display: flex;
     align-items: center;
-    justify-content: space-between;
   }
-  .archive-popup h2 {
-    margin: 0;
-    font-size: 1.1rem;
-    font-weight: 600;
-    text-transform: none;
-    letter-spacing: normal;
-    color: inherit;
+  .source-filter-button {
+    display: grid;
+    place-items: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    margin: -0.25rem 0.25rem -0.25rem auto;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius);
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+    opacity: 0;
   }
-  .archive-popup .close {
-    font-size: 1.25rem;
-  }
-  .archive-popup .dots {
-    visibility: visible;
-    margin-right: 0;
-  }
-  .archive-popup .dots svg {
+  .source-filter-button svg {
+    width: 0.85rem;
+    height: 0.85rem;
     fill: none;
     stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: round;
+    stroke-width: 1.8;
     stroke-linejoin: round;
   }
-  .archive-popup .dots.danger:hover {
-    color: var(--danger);
+  li.sources h3:hover .source-filter-button,
+  .source-filter-button:focus-visible,
+  .source-filter-button.pressed,
+  .source-filter-button.filtered {
+    opacity: 1;
   }
+  .source-filter-button:hover,
+  .source-filter-button.pressed {
+    background: var(--hover);
+  }
+  .source-filter-button.filtered svg {
+    fill: currentColor;
+  }
+  .filter-card {
+    position: fixed;
+    z-index: 31;
+  }
+  /* Plain words, starting where the topic's name does (the list is indented 0.875rem, the name 0.5rem). */
+  h3 {
+    margin: 0.5rem 0 0.375rem -0.375rem;
+    font-size: 0.8rem;
+    font-weight: normal;
+    color: var(--muted);
+  }
+  /* The label first, level with the topic's name, then its arrow. */
   .list-toggle {
     display: flex;
     align-items: center;
-    gap: 0.125rem;
-    padding: 0;
+    gap: 0.25rem;
+    padding: 0 0 0 0.2rem;
     border: none;
     background: none;
     color: inherit;
@@ -937,7 +1046,8 @@
   }
   li.discussions ul {
     --branch: color-mix(in srgb, var(--muted) 35%, transparent);
-    margin-left: 0.5rem;
+    /* Padding, not margin: the line sits in it, so the slide's clipping doesn't hide it until the end. */
+    padding-left: 0.5rem;
   }
   li.discussion {
     margin-block: 0;
@@ -954,7 +1064,7 @@
     align-items: center;
     /* The 2px gap lives on the row, so the branch line beside the rows stays unbroken. */
     margin-block: 1px;
-    border-radius: 0.375rem;
+    border-radius: var(--radius);
   }
   .row:hover {
     background: var(--row-hover);
@@ -967,15 +1077,9 @@
     padding: 0.25rem 0.5rem;
     font-size: 0.8rem;
   }
-  /* A small dot after the name of each PDF that is open as a tab. */
-  .open-mark {
-    flex: none;
-    align-self: center;
-    width: 0.375rem;
-    height: 0.375rem;
-    margin-left: 0.375rem;
-    border-radius: 50%;
-    background: var(--muted);
+  /* An action rather than a discussion, so a shade lighter than the titles above it. */
+  .view-all {
+    color: var(--muted);
   }
   .new-discussion {
     gap: 0.375rem;
@@ -985,27 +1089,34 @@
   .row.active .dots {
     visibility: visible;
   }
-  /* The line down the left, and a short branch out to each title; the last one turns the corner. */
+  /* The line down the left, and a short branch out to each title; the last one turns the corner.
+     The line sits 0.475rem left of these rows, under the start of the section's label (0.875rem list
+     indent - 0.375rem header pull + 0.4rem, measured from the ul's 0.5rem margin). A branch starts
+     just right of the line, so the two never overlap. */
+  li.discussion {
+    --trunk: calc(-0.475rem - 0.5px);
+  }
   li.discussion::before,
   li.discussion::after {
     content: '';
     position: absolute;
-    left: 0;
     pointer-events: none;
   }
   li.discussion::before {
+    left: var(--trunk);
     top: 0;
     bottom: 0;
     border-left: 1px solid var(--branch);
   }
   li.discussion::after {
+    left: calc(var(--trunk) + 1px);
+    right: calc(100% - 0.625rem);
     top: 50%;
-    width: 0.625rem;
     border-top: 1px solid var(--branch);
   }
   li.discussion:last-child::before {
     bottom: 50%;
-    width: 0.625rem;
+    right: calc(100% - 0.625rem);
     border-bottom: 1px solid var(--branch);
     border-bottom-left-radius: 0.375rem;
   }

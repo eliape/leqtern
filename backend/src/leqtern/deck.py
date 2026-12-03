@@ -201,7 +201,9 @@ class Decks:
     def delete(self, topic_id: str) -> None:
         self.path(topic_id).unlink(missing_ok=True)
         self.vectors_path(topic_id).unlink(missing_ok=True)
-        self._locks.pop(topic_id, None)
+        # Copies of a damaged deck kept aside go with the topic too.
+        for aside in self.root.glob(f"{topic_id}.unreadable-*.json"):
+            aside.unlink(missing_ok=True)
 
     def load_vectors(self, topic_id: str) -> "VectorCache":
         try:

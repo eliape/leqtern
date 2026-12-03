@@ -1,13 +1,16 @@
+import { isAnswered, isTyped, rightCount, typedText, ungraded } from './quiz'
+import { DEFAULT_TYPED_SHARE, quizMask, quizTyped, setHideQuizChoices, setTypedQuizShare } from './quizMask.svelte'
+import { applySettings, type SavedSettings, settings } from './settings.svelte'
 import {
   type AnswerStream,
   type AskRequest,
-  type AskTurn,
   type DiscussionRequest,
   fetchAnswer,
   fetchChatTitle,
   fetchIndexStatus,
   fetchPdf,
   fetchRecommendation,
+  type QuizReview,
   forgetRegister,
   type IndexStatus,
   type Hints,
@@ -18,16 +21,23 @@ import {
   retryIndex,
   type TitleRequest,
   uploadDoc,
-  type WrittenQuiz,
 } from './api'
 import type { PageContext } from './context'
 import { type FlashcardRequest, forgetDeck } from './flashcards'
+import { askRequest, contextForRequest, discussionRequest, flashcardRequest, openCard, quizRecord } from './requests'
+import { restoredSourceView, type SourceView } from './sources'
+import { emptyChat, isSavedWorkspace, newId, restoredChats, restoredScope, savedMessage } from './saving'
+
+// Building requests for the backend and turning the workspace into what is saved live in
+// requests.ts and saving.ts; these are part of the workspace's API too.
+export { askRequest, discussionRequest, flashcardRequest, openCard, withQuote } from './requests'
 
 /**
  * A PDF opened in a topic. Each one is a tab. `data` is the PDF itself. A tab brought back from the saved workspace gets it from the backend
  * once it is shown (see loadPdf), so until then it has none.
  */
-export type Doc = { id: string; name: string; data?: Uint8Array }
+/** `renamed` once the user has named it: that name then also replaces the index's title on the sidebar's card. */
+export type Doc = { id: string; name: string; data?: Uint8Array; renamed?: boolean }
 
 /**
  * A quiz in the chat, with the reader's pick for each question (null until answered) and,
@@ -78,6 +88,12 @@ export type IndexState = {
   pagesDone: number
   pageCount: number
   error?: string
+  /** The document's title and kind (lecture notes, exam, …), from its index once it is ready. */
+  title?: string
+  kind?: string
+  /** The name the PDF was first uploaded under, and when (Unix seconds), from the backend. */
+  fileName?: string
+  uploaded?: number
 }
 
 /** The backend calls indexing uses. Tests pass fakes. */
@@ -95,7 +111,7 @@ const realIndexApi: IndexApi = {
 
 /** Where notes on what to review after a quiz come from. Tests pass fakes. */
 export type QuizApi = {
-  recommend: (request: RecommendationRequest) => Promise<string | null>
+  recommend: (request: RecommendationRequest) => Promise<QuizReview>
 }
 
 /** What Quiz me in the right-click menu puts in the question box. */
@@ -165,6 +181,8 @@ export type Topic = {
   /** Whether the sidebar shows the topic's sources (closed unless set) and discussions (open unless false). */
   sourcesOpen?: boolean
   discussionsOpen?: boolean
+  /** How the sidebar lists the topic's sources: the types left out, and the order. Unset shows all, newest first. */
+  sourceView?: SourceView
   /** Put away in the sidebar's Archive: everything is kept, and it can be opened or brought back. */
   archived?: boolean
   chats: Chat[]
@@ -185,8 +203,11 @@ export type Topic = {
 export type SavedDoc = {
   id: string
   name: string
+  renamed?: boolean
   serverId: string
   page?: number
+  /** The zoom the reader chose (1 is 100%), if they zoomed by hand. */
+  zoom?: number
 }
 
 /**
@@ -212,19 +233,15 @@ export type SavedWorkspace = {
   topics: SavedTopic[]
   /** The reader's own instructions for every answer, set in Settings. */
   instructions?: string
+  /** What the reader wrote about themselves in Settings: background, education, what they have studied. */
+  about?: string
+  /** The rest of Settings, and the model and effort picked in the chat (see settings.svelte.ts). */
+  settings?: SavedSettings
 }
-
-let nextId = 0
-const newId = () => `${Date.now().toString(36)}-${nextId++}`
 
 /** Topic name for a PDF opened without a topic: its file name without `.pdf`. */
 export function topicNameFor(fileName: string): string {
   return fileName.replace(/\.pdf$/i, '') || fileName
-}
-
-/** A discussion with nothing in it yet. */
-function emptyChat(): Chat {
-  return { id: newId(), messages: [], mode: 'normal', updatedAt: Date.now() }
 }
 
 /** The discussion open in a topic. There always is one. */
@@ -238,6 +255,15 @@ export function discussions(topic: Topic): Chat[] {
 }
 
 /** What a discussion is called: Haiku's title, or until it comes, the start of its first question. */
+const INDEX_TITLES_KEY = 'leqtern.indexTitles'
+function savedIndexTitles(): boolean {
+  try {
+    return localStorage.getItem(INDEX_TITLES_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+
 export function chatTitle(chat: Chat): string {
   if (chat.title) return chat.title
   const first = chat.messages.find((m) => m.role === 'user')
@@ -264,10 +290,16 @@ export class Workspace {
   answerEffort = $state<string>()
   /** The reader's own instructions, sent with every question (set in Settings). */
   instructions = $state('')
+  /** What the reader wrote about themselves, sent with every question (set in Settings). */
+  about = $state('')
+  /** Whether sources go by the title their index found (a setting); otherwise by their file name. */
+  indexTitles = $state(savedIndexTitles())
   /** Indexing progress per PDF (by tab id). */
   indexing = $state<Record<string, IndexState>>({})
   /** The page each tab was last on, so it opens there next time. */
   pages = $state<Record<string, number>>({})
+  /** The zoom each source was last given by hand (1 is 100%). Sources without one fit their page width. */
+  zooms = $state<Record<string, number>>({})
   /** Why a tab's PDF can't be shown (it could not be fetched or opened), by tab id. */
   pdfErrors = $state<Record<string, string>>({})
   /** Where saved tabs' PDFs come from. Tests swap in a fake. */
@@ -320,6 +352,53 @@ export class Workspace {
     if (topic && name.trim()) topic.name = name.trim()
   }
 
+  /** Give a discussion a name of its own. Haiku no longer names it after that. */
+  renameChat(topicId: string, chatId: string, name: string) {
+    const chat = this.topics.find((t) => t.id === topicId)?.chats.find((c) => c.id === chatId)
+    if (chat && name.trim()) chat.title = name.trim()
+  }
+
+  /**
+   * What a source is called in the sidebar, on its tab and on its card: a name given by hand,
+   * else (with the setting on) the title its index found, else its file name. The model and
+   * citations go by `name`, the file name or the name given by hand.
+   */
+  docName(id: string): string {
+    const doc = this.docs[id]
+    if (!doc) return ''
+    if (doc.renamed || !this.indexTitles) return doc.name
+    return this.indexing[id]?.title || doc.name
+  }
+
+  setIndexTitles(on: boolean) {
+    this.indexTitles = on
+    try {
+      localStorage.setItem(INDEX_TITLES_KEY, on ? '1' : '0')
+    } catch {
+      // Not remembered, then.
+    }
+  }
+
+  /** Rename a source: the sidebar, its tab and the model all go by the new name. */
+  renameDoc(id: string, name: string) {
+    const doc = this.docs[id]
+    if (doc && name.trim()) this.docs = { ...this.docs, [id]: { ...doc, name: name.trim(), renamed: true } }
+  }
+
+  /** Bring back the settings saved with the workspace; values this version doesn't know are left as they are. */
+  private restoreSettings(saved: SavedSettings) {
+    applySettings(saved)
+    if (typeof saved.hideQuizChoices === 'boolean' && saved.hideQuizChoices !== quizMask.hideChoices) {
+      setHideQuizChoices(saved.hideQuizChoices)
+    }
+    const share = saved.typedQuizShare
+    if (typeof share === 'number' && share >= 0 && share <= 1 && share !== quizTyped.share) setTypedQuizShare(share)
+    if (saved.sourceNames === 'index' || saved.sourceNames === 'file') {
+      const on = saved.sourceNames === 'index'
+      if (on !== this.indexTitles) this.setIndexTitles(on)
+    }
+  }
+
   /** Put a topic away in the Archive. If it was open, the next topic that is not archived is. */
   archiveTopic(id: string) {
     const topic = this.topics.find((t) => t.id === id)
@@ -352,6 +431,7 @@ export class Workspace {
     for (const docId of topic.docIds) {
       delete this.indexing[docId]
       delete this.pages[docId]
+      delete this.zooms[docId]
       delete this.pdfErrors[docId]
     }
     for (const serverId of serverIds) this.release(serverId)
@@ -397,7 +477,17 @@ export class Workspace {
     if (!known) this.indexing[docId] = { status: 'uploading', pagesDone: 0, pageCount: 0 }
     const update = (s: IndexStatus) => {
       if (!(docId in this.docs)) return false
-      this.indexing[docId] = { serverId: s.id, status: s.status, pagesDone: s.pages_done, pageCount: s.page_count, error: s.error }
+      this.indexing[docId] = {
+        serverId: s.id,
+        status: s.status,
+        pagesDone: s.pages_done,
+        pageCount: s.page_count,
+        error: s.error,
+        title: s.title || undefined,
+        kind: s.kind || undefined,
+        fileName: s.file_name || undefined,
+        uploaded: s.uploaded,
+      }
       return s.status !== 'ready' && s.status !== 'error'
     }
     try {
@@ -416,11 +506,33 @@ export class Workspace {
       if (docId in this.docs) {
         const message = error instanceof Error ? error.message : String(error)
         this.indexing[docId] = { ...this.indexing[docId], status: 'error', error: message }
+        // A PDF the backend never got isn't saved with the topic, so it would be gone after a
+        // reload: try the upload again a few times while the tab still has the file.
+        if (!known) this.retryUploadLater(docId, api)
       }
     } finally {
       delete this.uploads[docId]
       this.following.delete(docId)
     }
+  }
+
+  /** Waits before each automatic retry of a failed upload. */
+  static UPLOAD_RETRY_MS = [3_000, 10_000, 30_000]
+  private uploadRetries = new Map<string, number>()
+
+  private retryUploadLater(docId: string, api: IndexApi) {
+    const tries = this.uploadRetries.get(docId) ?? 0
+    const wait = Workspace.UPLOAD_RETRY_MS[tries]
+    if (wait === undefined) return
+    this.uploadRetries.set(docId, tries + 1)
+    setTimeout(() => {
+      if (docId in this.docs && this.isUnsaved(docId)) void this.index(docId, api)
+    }, wait)
+  }
+
+  /** Whether a tab's PDF never reached the backend, so it won't be kept after a reload. */
+  isUnsaved(docId: string): boolean {
+    return docId in this.docs && !this.indexing[docId]?.serverId && this.indexing[docId]?.status === 'error'
   }
 
   /**
@@ -440,6 +552,11 @@ export class Workspace {
 
   /** Index a PDF again after indexing failed, and follow it. */
   async retryIndex(docId: string, api: IndexApi = realIndexApi): Promise<void> {
+    // One that never got uploaded is uploaded again.
+    if (this.isUnsaved(docId)) {
+      this.uploadRetries.delete(docId)
+      return this.index(docId, api)
+    }
     const serverId = this.indexing[docId]?.serverId
     if (!serverId || this.indexing[docId]?.status !== 'error' || !api.retry) return
     this.indexing[docId] = { ...this.indexing[docId], status: 'queued', error: undefined }
@@ -476,6 +593,17 @@ export class Workspace {
     } finally {
       this.fetching.delete(docId)
     }
+  }
+
+  /**
+   * Give back the memory of a PDF that isn't on show, when the backend has it to fetch again
+   * (see loadPdf). One not uploaded yet keeps its bytes: they are its only copy.
+   */
+  dropPdf(docId: string) {
+    const doc = this.docs[docId]
+    if (!doc?.data || !this.indexing[docId]?.serverId || docId in this.uploads) return
+    const { data: _data, ...rest } = doc
+    this.docs = { ...this.docs, [docId]: rest }
   }
 
   /** A PDF that could not be opened: show why in its tab, keeping it in its topic. */
@@ -731,9 +859,18 @@ export class Workspace {
     if (hints && hints.revealed < hints.items.length) hints.revealed++
   }
 
+  /** A quiz in one of a topic's discussions, with the discussion and the request for it. */
+  private quizAt(topicId: string, messageId: string) {
+    const topic = this.topics.find((t) => t.id === topicId)
+    const chat = topic?.chats.find((c) => c.messages.some((m) => m.id === messageId))
+    const index = chat?.messages.findIndex((m) => m.id === messageId) ?? -1
+    const quiz = chat?.messages[index]?.quiz
+    return topic && chat && quiz ? { topic, quiz, asked: chat.messages[index - 1] } : undefined
+  }
+
   /**
-   * Record the reader's pick for one of a quiz's questions (each is answered once). Once
-   * all are answered and some were wrong, Haiku writes a note on what to review.
+   * Record the reader's pick for one of a quiz's multiple-choice questions (each is answered
+   * once). Once all questions are answered, see `review`.
    */
   async answerQuiz(
     topicId: string,
@@ -742,18 +879,47 @@ export class Workspace {
     choice: number,
     api: QuizApi = this.quizApi,
   ): Promise<void> {
-    const topic = this.topics.find((t) => t.id === topicId)
-    const chat = topic?.chats.find((c) => c.messages.some((m) => m.id === messageId))
-    const index = chat?.messages.findIndex((m) => m.id === messageId) ?? -1
-    const quiz = chat?.messages[index]?.quiz
-    if (!topic || !chat || !quiz || quiz.picked[question] !== null || !quiz.questions[question]?.choices[choice]) return
-    quiz.picked[question] = choice
-    const right = quiz.questions.filter((q, i) => quiz.picked[i] === q.answer).length
-    if (quiz.picked.some((p) => p === null) || right === quiz.questions.length) return
-    const asked = chat.messages[index - 1]
+    const at = this.quizAt(topicId, messageId)
+    if (!at || isTyped(at.quiz, question) || isAnswered(at.quiz, question) || !at.quiz.questions[question]?.choices[choice]) return
+    at.quiz.picked[question] = choice
+    await this.review(at, api)
+  }
+
+  /**
+   * Keep what the reader typed for a question: their answer to a typed question (answered
+   * once; graded with the rest at the end), or a guess before uncovering a multiple-choice
+   * question's choices, which is kept but not graded.
+   */
+  async typeQuiz(topicId: string, messageId: string, question: number, text: string, api: QuizApi = this.quizApi): Promise<void> {
+    const at = this.quizAt(topicId, messageId)
+    if (!at || !text.trim() || !at.quiz.questions[question] || isAnswered(at.quiz, question)) return
+    const { quiz } = at
+    if (!quiz.typed) quiz.typed = quiz.questions.map(() => null)
+    if (!isTyped(quiz, question) && typedText(quiz, question) !== null) return
+    quiz.typed[question] = text.trim()
+    if (isTyped(quiz, question)) await this.review(at, api)
+  }
+
+  /** Show the next of a quiz question's hints, while it is not answered. */
+  showQuizHint(topicId: string, messageId: string, question: number) {
+    const at = this.quizAt(topicId, messageId)
+    const q = at?.quiz.questions[question]
+    if (!at || !q || isAnswered(at.quiz, question)) return
+    const quiz = at.quiz
+    if (!quiz.hints_used) quiz.hints_used = quiz.questions.map(() => 0)
+    if ((quiz.hints_used[question] ?? 0) < (q.hints?.length ?? 0)) quiz.hints_used[question] = (quiz.hints_used[question] ?? 0) + 1
+  }
+
+  /**
+   * Once every question is answered, Haiku grades the typed answers and writes a note on what
+   * to review, in one call; nothing to do when there is nothing to grade and every choice was right.
+   */
+  private async review({ topic, quiz, asked }: { topic: Topic; quiz: Quiz; asked?: ChatMessage }, api: QuizApi): Promise<void> {
+    if (quiz.questions.some((_, n) => !isAnswered(quiz, n))) return
+    if (!ungraded(quiz) && rightCount(quiz) === quiz.questions.length) return
     quiz.reviewing = 'writing'
     try {
-      const recommendation = await api.recommend({
+      const { text, grades } = await api.recommend({
         topic: topic.name,
         about: {
           role: 'user',
@@ -762,7 +928,8 @@ export class Workspace {
         },
         quiz: quizRecord(quiz),
       })
-      if (recommendation) quiz.recommendation = recommendation
+      if (grades.some(Boolean)) quiz.grades = quiz.questions.map((_, n) => grades[n] ?? quiz.grades?.[n] ?? null)
+      if (text) quiz.recommendation = text
       quiz.reviewing = undefined
     } catch {
       quiz.reviewing = 'failed'
@@ -837,10 +1004,13 @@ export class Workspace {
       }
       const serverId = (id: string) => this.indexing[id]?.serverId
       const instructions = this.instructions.trim()
+      const about = this.about.trim()
       const request = {
         ...askRequest(topic, serverId, this.answerModel, chat, (id) => this.docs[id]?.name),
         ...(this.answerEffort && { effort: this.answerEffort }),
         ...(instructions && { instructions }),
+        ...(about && { about }),
+        ...(quizTyped.share !== DEFAULT_TYPED_SHARE && { typed_share: quizTyped.share }),
       }
       await respond(answer, request, controller.signal)
       if (controller.signal.reason === STOPPED) return this.takeBack(topic, chat, asked, question, answer)
@@ -893,7 +1063,8 @@ export class Workspace {
       })
       // A discussion deleted meanwhile is no longer in its topic; the title just goes nowhere.
       // A question taken back (its answer stopped) no longer names the discussion.
-      if (title && chat.messages.some((m) => m.id === asked.id)) chat.title = title
+      // A name given by hand meanwhile stands.
+      if (title && !chat.title && chat.messages.some((m) => m.id === asked.id)) chat.title = title
     } catch {
       // Without a title, the start of the question stands in.
     }
@@ -984,6 +1155,7 @@ export class Workspace {
     this.docs = omit(this.docs, [id])
     delete this.indexing[id]
     delete this.pages[id]
+    delete this.zooms[id]
     delete this.pdfErrors[id]
     this.release(serverId)
   }
@@ -1042,11 +1214,23 @@ export class Workspace {
       version: 1,
       activeTopicId: this.activeTopicId,
       ...(this.instructions.trim() && { instructions: this.instructions }),
+      ...(this.about.trim() && { about: this.about }),
+      settings: {
+        theme: settings.theme,
+        model: settings.model,
+        effort: settings.effort,
+        zoomFollowsChat: settings.zoomFollowsChat,
+        hideQuizChoices: quizMask.hideChoices,
+        typedQuizShare: quizTyped.share,
+        sourceNames: this.indexTitles ? 'index' : 'file',
+      },
       topics: this.topics.map((topic) => {
         const docs = topic.docIds.flatMap((id): SavedDoc[] => {
           const serverId = this.indexing[id]?.serverId
           const page = this.pages[id]
-          return serverId ? [{ id, name: this.docs[id].name, serverId, ...(page > 1 && { page }) }] : []
+          const zoom = this.zooms[id]
+          const { name, renamed } = this.docs[id]
+          return serverId ? [{ id, name, serverId, ...(renamed && { renamed }), ...(page > 1 && { page }), ...(zoom && { zoom }) }] : []
         })
         return {
           id: topic.id,
@@ -1057,6 +1241,7 @@ export class Workspace {
           ...(topic.archived && { archived: true }),
           ...(topic.sourcesOpen && { sourcesOpen: true }),
           ...(topic.discussionsOpen === false && { discussionsOpen: false }),
+          ...(topic.sourceView && { sourceView: topic.sourceView }),
           ...(topic.scope?.trim() && { scope: topic.scope }),
           ...(topic.conventions?.trim() && { conventions: topic.conventions }),
           chatId: topic.chatId,
@@ -1079,14 +1264,17 @@ export class Workspace {
     const docs: Record<string, Doc> = {}
     const indexing: Record<string, IndexState> = {}
     const pages: Record<string, number> = {}
+    const zooms: Record<string, number> = {}
     for (const d of saved.topics.flatMap((t) => t.docs)) {
-      docs[d.id] = { id: d.id, name: d.name }
+      docs[d.id] = { id: d.id, name: d.name, ...(d.renamed && { renamed: true }) }
       indexing[d.id] = { serverId: d.serverId, status: 'queued', pagesDone: 0, pageCount: 0 }
       if (d.page) pages[d.id] = d.page
+      if (typeof d.zoom === 'number' && d.zoom > 0) zooms[d.id] = d.zoom
     }
     this.docs = { ...docs, ...this.docs }
     this.indexing = { ...indexing, ...this.indexing }
     this.pages = { ...pages, ...this.pages }
+    this.zooms = { ...zooms, ...this.zooms }
     const restored = saved.topics.map((t): Topic => {
       const docIds = t.docs.map((d) => d.id).filter((id) => id in docs)
       const openDocIds = t.open ? t.open.filter((id) => docIds.includes(id)) : docIds
@@ -1099,6 +1287,7 @@ export class Workspace {
         ...(t.archived === true && { archived: true }),
         ...(t.sourcesOpen && { sourcesOpen: true }),
         ...(t.discussionsOpen === false && { discussionsOpen: false }),
+        ...restoredSourceView(t.sourceView),
         ...restoredChats(t),
         ...restoredScope(t),
         ...(typeof t.conventions === 'string' && t.conventions && { conventions: t.conventions }),
@@ -1108,6 +1297,8 @@ export class Workspace {
     this.topics = [...restored, ...this.topics]
     // Unless they were already changed while it loaded.
     if (!this.instructions && typeof saved.instructions === 'string') this.instructions = saved.instructions
+    if (!this.about && typeof saved.about === 'string') this.about = saved.about
+    if (saved.settings && typeof saved.settings === 'object') this.restoreSettings(saved.settings)
     // Discussions saved before they had titles get one now, once.
     for (const topic of this.topics.slice(0, restored.length)) {
       for (const chat of topic.chats) if (!chat.title && chat.messages.length) void this.nameChat(topic, chat)
@@ -1119,235 +1310,6 @@ export class Workspace {
   }
 }
 
-/**
- * A saved topic's discussions, with one open. A topic saved when it had only one chat
- * brings it back as its one discussion.
- */
-function restoredChats(saved: SavedTopic): Pick<Topic, 'chats' | 'chatId'> {
-  const chats: Chat[] = Array.isArray(saved.chats)
-    ? saved.chats.map((c) => ({
-        id: c.id,
-        ...(c.title && { title: c.title }),
-        ...(c.branch && { branch: c.branch }),
-        messages: c.messages.map(restoredMessage),
-        mode: validMode(c.mode),
-        updatedAt: c.updatedAt || 0,
-      }))
-    : [{ id: newId(), messages: (saved.chat ?? []).map(restoredMessage), mode: validMode(saved.mode), updatedAt: 0 }]
-  if (!chats.length) chats.push(emptyChat())
-  const chatId = chats.some((c) => c.id === saved.chatId) ? saved.chatId! : chats[0].id
-  return { chats, chatId }
-}
-
-/** A saved topic's scope. One saved when it had a purpose instead brings that back as its scope. */
-function restoredScope(saved: SavedTopic): Pick<Topic, 'scope'> {
-  const scope = [saved.scope, saved.purpose].find((s) => typeof s === 'string' && s)
-  return scope ? { scope } : {}
-}
-
-function validMode(mode: unknown): Mode {
-  // Quiz was a mode once; quizzes are now asked for in Normal.
-  return mode === 'socratic' ? mode : 'normal'
-}
-
-function isSavedWorkspace(value: unknown): value is SavedWorkspace {
-  const saved = value as SavedWorkspace | null
-  return !!saved && saved.version === 1 && Array.isArray(saved.topics)
-}
-
-/**
- * A message as saved: its spot without the page image and text, which only a new question sends.
- * An answer still arriving is saved without what has arrived (it comes back as stopped), so the
- * workspace is not saved again for every piece of it.
- */
-function savedMessage(message: ChatMessage): ChatMessage {
-  if (message.status === 'streaming') {
-    const { id, role, status, mode } = message
-    return { id, role, text: '', status, ...(mode && { mode }) }
-  }
-  const { context, openCard: _open, ...rest } = message
-  if (!context) return { ...rest }
-  const { pageImage: _image, imagePages: _pages, pageTexts: _texts, ...spot } = context
-  return { ...rest, context: { ...spot, pageTexts: [] } }
-}
-
-/** An answer (or a note on what to review) that was still arriving when the app closed did not finish. */
-function restoredMessage(message: ChatMessage): ChatMessage {
-  if (message.quiz?.reviewing === 'writing') return { ...message, quiz: { ...message.quiz, reviewing: 'failed' } }
-  if (message.status !== 'streaming') return message
-  const stopped = message.mode === 'quiz' ? 'The quiz stopped when the app was closed.' : 'The answer stopped when the app was closed.'
-  return { ...message, status: 'error', text: message.text || stopped }
-}
-
-/** A quiz as the backend reads it. */
-function quizRecord({ title, questions, picked, recommendation }: Quiz): QuizRecord {
-  return { title, questions, picked, ...(recommendation && { recommendation }) }
-}
-
-/**
- * What the backend needs to answer the newest question in a topic's discussion: the conversation
- * so far, and the backend's ids of the topic's PDFs so it can look things up in
- * them. Only the newest question carries images, which keeps requests small.
- */
-export function askRequest(
-  topic: Topic,
-  serverId: (docId: string) => string | undefined = () => undefined,
-  model?: string,
-  chat: Chat = chatOf(topic),
-  nameOf: (docId: string) => string | undefined = () => undefined,
-): AskRequest {
-  const turns = sendable(chat.messages)
-  return {
-    topic: topic.name,
-    topic_id: topic.id,
-    chat_id: chat.id,
-    ...(model && { model }),
-    docs: topic.docIds.map(serverId).filter((id): id is string => !!id),
-    ...docNames(topic, serverId, nameOf),
-    ...(topic.scope?.trim() && { scope: topic.scope.trim() }),
-    ...(topic.conventions?.trim() && { conventions: topic.conventions.trim() }),
-    messages: turns.map((m, i) => requestTurn(m, i === turns.length - 1, serverId)),
-  }
-}
-
-/**
- * The topic and the material for making flashcards: a spot with its images, or a discussion's
- * turns up to the answer picked, without images (the model can read pages itself).
- */
-export function flashcardRequest(
-  topic: Topic,
-  source: FlashcardSource,
-  serverId: (docId: string) => string | undefined = () => undefined,
-  nameOf: (docId: string) => string | undefined = () => undefined,
-): FlashcardRequest | undefined {
-  const base: FlashcardRequest = {
-    topic: topic.name,
-    topic_id: topic.id,
-    docs: topic.docIds.map(serverId).filter((id): id is string => !!id),
-    ...docNames(topic, serverId, nameOf),
-    ...(topic.scope?.trim() && { scope: topic.scope.trim() }),
-    ...(topic.conventions?.trim() && { conventions: topic.conventions.trim() }),
-  }
-  if (source.kind === 'pick') {
-    return { ...base, context: contextForRequest(source.context, true, serverId(source.context.docId)) }
-  }
-  const chat = topic.chats.find((c) => c.id === source.chatId)
-  const index = chat?.messages.findIndex((m) => m.id === source.messageId) ?? -1
-  if (!chat || index === -1) return undefined
-  const turns = chat.messages.slice(0, index + 1).filter((m) => m.status !== 'streaming' && m.status !== 'error')
-  return { ...base, chat_id: chat.id, messages: turns.map((m) => requestTurn(m, false, serverId)) }
-}
-
-/**
- * A discussion for Haiku to note in its topic's register: its turns without images, each with
- * a key that changes when the turn does, so a quiz answered since it was last read is read again.
- * A branch leaves out the messages it copied, which were noted in the discussion it left.
- */
-export function discussionRequest(
-  topic: Topic,
-  chat: Chat,
-  serverId: (docId: string) => string | undefined = () => undefined,
-  nameOf: (docId: string) => string | undefined = () => undefined,
-): DiscussionRequest {
-  return {
-    topic: topic.name,
-    chat_id: chat.id,
-    ...(chat.title && { title: chat.title }),
-    docs: topic.docIds.map(serverId).filter((id): id is string => !!id),
-    ...docNames(topic, serverId, nameOf),
-    messages: sendable(chat.messages.slice(chat.branch?.at ?? 0)).map((m) => ({ key: turnKey(m), ...requestTurn(m, false, serverId) })),
-  }
-}
-
-/**
- * The messages the model sees: not an answer still arriving, and not a question whose answer
- * failed, with that answer, so it never sees a question twice when the reader asks it again.
- */
-function sendable(messages: ChatMessage[]): ChatMessage[] {
-  return messages.filter((m, i) => m.status !== 'streaming' && m.status !== 'error' && !(m.role === 'user' && messages[i + 1]?.status === 'error'))
-}
-
-/** The names the topic's PDFs have here, by backend id, for the request. Left out when none are known. */
-function docNames(
-  topic: Topic,
-  serverId: (docId: string) => string | undefined,
-  nameOf: (docId: string) => string | undefined,
-): { doc_names?: Record<string, string> } {
-  const names: Record<string, string> = {}
-  for (const id of topic.docIds) {
-    const server = serverId(id)
-    const name = nameOf(id)
-    if (server && name) names[server] = name
-  }
-  return Object.keys(names).length ? { doc_names: names } : {}
-}
-
-function turnKey(message: ChatMessage): string {
-  const { quiz, hints } = message
-  if (hints) return `${message.id}/h${hints.revealed}`
-  if (!quiz) return message.id
-  const answered = quiz.picked.filter((p) => p !== null).length
-  return `${message.id}/${answered}${quiz.recommendation ? '+' : ''}`
-}
-
-/**
- * The quiz question or turned-over hint on show in one of the last two answers, so a question
- * like "why not B?" reaches the model with it. Undefined when none is.
- */
-export function openCard(messages: ChatMessage[]): OpenCard | undefined {
-  const answers = messages.filter((m) => m.role === 'assistant').slice(-2).reverse()
-  const card = answers.find((m) => m.quiz || m.hints?.revealed)
-  if (card?.quiz) {
-    const { questions, picked } = card.quiz
-    const first = picked.findIndex((p) => p === null)
-    const i = card.openCard ?? (first === -1 ? questions.length : first)
-    const q = questions[i]
-    return q && { kind: 'quiz', number: i + 1, of: questions.length, text: q.question }
-  }
-  if (card?.hints) {
-    const { items, revealed } = card.hints
-    const i = Math.min(card.openCard ?? revealed - 1, revealed - 1)
-    return items[i] !== undefined ? { kind: 'hint', number: i + 1, of: items.length, text: items[i] } : undefined
-  }
-  return undefined
-}
-
-/** One message as the backend reads it. */
-function requestTurn(m: ChatMessage, withImages: boolean, serverId: (docId: string) => string | undefined): AskTurn {
-  return {
-    role: m.role,
-    text: m.status === 'error' ? '' : m.quote ? withQuote(m.quote, m.text) : m.text,
-    context: m.context && contextForRequest(m.context, withImages, serverId(m.context.docId)),
-    ...(m.role === 'user' && m.mode && { mode: m.mode }),
-    ...(m.quiz && { quiz: quizRecord(m.quiz) }),
-    ...(m.hints && { hints: { items: m.hints.items, revealed: m.hints.revealed } }),
-    ...(m.role === 'user' && m.open && { open: m.open }),
-  }
-}
-
-/** A reply to part of an answer, as the model reads it: the quoted part, then the reader's words. */
-export function withQuote(quote: string, text: string): string {
-  const quoted = quote.split('\n').map((line) => `> ${line}`).join('\n')
-  return `Replying to this part of your answer:\n${quoted}\n\n${text}`
-}
-
-function contextForRequest(context: PageContext, withImages: boolean, docId: string | undefined) {
-  return {
-    doc_id: docId,
-    doc_name: context.docName,
-    page: context.page,
-    page_label: context.pageLabel,
-    section: context.section,
-    point: context.point,
-    selection: context.selection,
-    nearby_text: context.nearbyText,
-    ...(withImages && {
-      page_image: context.pageImage,
-      image_pages: context.imagePages,
-      page_texts: context.pageTexts,
-    }),
-  }
-}
 
 function omit<T>(record: Record<string, T>, keys: string[]): Record<string, T> {
   const copy = { ...record }

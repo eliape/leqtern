@@ -4,15 +4,20 @@
   import { clampWidth, DEFAULT_WIDTH, MIN_WIDTH, readWidth, WIDTH_KEY } from './chatWidth'
   import { contextLabel, type PageContext, type Pick } from './context'
   import Dropdown from './Dropdown.svelte'
-  import { type CitableDocs, renderMarkdown, selectedMarkdown } from './markdown'
+  import { BOOK_ICON, type CitableDocs, type Cite, citeLabel, renderMarkdown, selectedMarkdown } from './markdown'
+  import { fetchIndexSections, type IndexSection } from './api'
+  import { CardHover } from './cardHover.svelte'
+  import CitationCard from './CitationCard.svelte'
   import { FLASHCARD_ICON } from './flashcards'
-  import { EFFORTS, MODELS, savedEffort, saveEffort, savedModel, saveModel } from './models'
+  import { EFFORTS, MODELS } from './models'
+  import { setEffort, setModel, settings } from './settings.svelte'
   import { MODES } from './modes'
   import ChatSwitcher from './ChatSwitcher.svelte'
   import QuizCard from './QuizCard.svelte'
   import HintDeck from './HintDeck.svelte'
   import { streamFade } from './streamFade'
-  import { type Chat, chatOf, chatTitle, type Topic, type Workspace } from './workspace.svelte'
+  import { ongoing, sourceStep, stepLabel } from './steps'
+  import { type Chat, type ChatMessage, chatOf, chatTitle, type Topic, type Workspace } from './workspace.svelte'
 
   type Props = {
     workspace: Workspace
@@ -96,18 +101,13 @@
   )
 
 
-  // The model that answers, picked next to the send button and remembered in this browser.
-  let model = $state(savedModel())
+  // The model that answers, picked next to the send button, and how hard it works, in the menu
+  // right of it. Both are settings saved with the workspace (see settings.svelte.ts).
   $effect(() => {
-    workspace.answerModel = model
-    saveModel(model)
+    workspace.answerModel = settings.model
   })
-
-  // How hard the model works, in the menu right of the model, also remembered in this browser.
-  let effort = $state(savedEffort())
   $effect(() => {
-    workspace.answerEffort = effort
-    saveEffort(effort)
+    workspace.answerEffort = settings.effort
   })
   /** "Thought for 4s", for an answer's finished thinking. */
   function thoughtFor(seconds: number | undefined): string {
@@ -130,6 +130,12 @@
    */
   function pointedAt(context: PageContext) {
     return !!(context.point || context.selection)
+  }
+
+  /** Whether an answer's newest step is still running ("Writing a quiz…"), which then says it is busy. */
+  function stepRunning(message: ChatMessage) {
+    const last = message.steps?.at(-1)
+    return message.status === 'streaming' && last !== undefined && ongoing(last)
   }
 
   /** The chip's name, with the PDF's name when the topic has several. */
@@ -155,11 +161,6 @@
     return c.messages[index].mode === 'socratic' && before?.mode !== 'socratic'
   }
 
-  function chipTitle(context: PageContext) {
-    const what = context.selection ? 'Selected text' : context.point ? 'Clicked spot' : 'Page'
-    return `${what} on ${contextLabel(context)} of ${context.docName}. Click to show it.`
-  }
-
   // Follow the newest message, also while an answer streams in, but only while the reader is at
   // the bottom: scrolling up to read stops the following, and scrolling back down resumes it.
   // Any move upwards counts, even inside the bottom margin, because the follow's own jumps to the
@@ -170,6 +171,7 @@
   let last = { top: 0, height: 0 }
 
   function onLogScroll() {
+    citeHover.close()
     if (!log) return
     placeReply()
     const { scrollTop: top, scrollHeight: height, clientHeight } = log
@@ -260,13 +262,63 @@
   }
 
   /** Show the page a citation in an answer points at, in the topic's PDF of that name. */
+  function openCite(cite: Cite) {
+    const docId = topic?.docIds.find((id) => workspace.docs[id]?.name === cite.doc)
+    citeHover.close()
+    if (docId && cite.page) onreveal?.({ docId, page: cite.page })
+  }
+
   function onCitationClick(event: MouseEvent) {
-    const citation = (event.target as Element).closest<HTMLElement>('a.citation')
+    const citation = (event.target as Element).closest<HTMLElement>('.citation')
     if (!citation || !topic) return
     event.preventDefault()
-    const docId = topic.docIds.find((id) => workspace.docs[id]?.name === citation.dataset.doc)
-    const page = Number(citation.dataset.page)
-    if (docId && page) onreveal?.({ docId, page })
+    openCite({ doc: citation.dataset.doc!, page: Number(citation.dataset.page) })
+  }
+
+  /** A book icon's card: the places it cites, with each PDF's section headings fetched once. */
+  const citeHover = new CardHover(300)
+  let hoveredCites = $state<Cite[]>([])
+  let citeSections = $state<Record<string, IndexSection[]>>({})
+  const fetchingSections = new Set<string>()
+
+  function citeIcon(event: Event): HTMLElement | null {
+    return (event.target as Element | null)?.closest?.<HTMLElement>('.cite-icon') ?? null
+  }
+
+  function showCites(icon: HTMLElement) {
+    let cites: Cite[]
+    try {
+      cites = JSON.parse(icon.dataset.cites ?? '[]')
+    } catch {
+      return
+    }
+    for (const cite of cites) {
+      const id = topic?.docIds.find((d) => workspace.docs[d]?.name === cite.doc)
+      const serverId = id && workspace.indexing[id]?.serverId
+      if (!id || !serverId || fetchingSections.has(id)) continue
+      fetchingSections.add(id)
+      fetchIndexSections(serverId)
+        .then((sections) => (citeSections[id] = sections))
+        .catch(() => fetchingSections.delete(id))
+    }
+    citeHover.show('cite', () => {
+      hoveredCites = cites
+      const rect = icon.getBoundingClientRect()
+      // Kept inside the window: the card is 13rem wide and centred on the icon.
+      const half = 6.5 * parseFloat(getComputedStyle(document.documentElement).fontSize) + 8
+      const x = Math.min(Math.max(rect.left + rect.width / 2, half), window.innerWidth - half)
+      const below = rect.top < 120
+      return { x, y: below ? rect.bottom + 6 : rect.top - 6, below }
+    })
+  }
+
+  function onCiteOver(event: Event) {
+    const icon = citeIcon(event)
+    if (icon) showCites(icon)
+  }
+
+  function onCiteOut(event: Event) {
+    if (citeIcon(event)) citeHover.leave()
   }
 
   /** Put the cursor in the question box. */
@@ -342,7 +394,6 @@
     aria-valuenow={width}
     aria-valuemin={MIN_WIDTH}
     tabindex="0"
-    title="Drag to resize. Double-click to reset."
     onpointerdown={startResize}
     ondblclick={() => setWidth(DEFAULT_WIDTH)}
     onkeydown={onHandleKeydown}
@@ -355,7 +406,6 @@
         <button
           type="button"
           class="new-chat"
-          title="Start a new discussion in this topic"
           disabled={!chat?.messages.length}
           onclick={() => {
             if (!topic) return
@@ -374,7 +424,7 @@
     {#if topic && chat}
       <!-- Citations are links inside the answers' HTML, so their clicks are handled here. -->
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-      <div class="messages" role="log" aria-label={`Chat in ${topic.name}`} bind:this={log} onclick={onCitationClick} onscroll={onLogScroll} onwheel={onLogWheel}>
+      <div class="messages" role="log" aria-label={`Chat in ${topic.name}`} bind:this={log} onclick={onCitationClick} onpointerover={onCiteOver} onpointerout={onCiteOut} onfocusin={onCiteOver} onfocusout={onCiteOut} onscroll={onLogScroll} onwheel={onLogWheel}>
         {#each chat.messages as message, index (message.id)}
           <!-- Only the model's side of a Socratic session is marked; the reader's messages look as always. -->
           <div
@@ -390,12 +440,11 @@
             {:else if message.role === 'user' && startsSession(chat, index)}
               <span class="session-start">Socratic session</span>
             {/if}
-            {#if message.quote}<blockquote class="quoted" title={message.quote}>{message.quote}</blockquote>{/if}
+            {#if message.quote}<blockquote class="quoted">{message.quote}</blockquote>{/if}
             {#if message.context && pointedAt(message.context)}
               <button
                 type="button"
                 class="chip small"
-                title={chipTitle(message.context)}
                 onclick={() => onreveal?.(message.context!)}
               >
                 {#if message.context.thumbnail}<img src={message.context.thumbnail} alt="" />{/if}
@@ -406,7 +455,7 @@
               <!-- The API's summary of the model's thinking, folded away; it never sends the thinking itself. -->
               {@const live = message.status === 'streaming' && !message.text}
               <details class="thought">
-                <summary title="Show a summary of what the model thought about">
+                <summary>
                   <span class:thinking={live}>{live ? 'Thinking…' : thoughtFor(message.thinkingSeconds)}</span>
                   <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
                 </summary>
@@ -415,10 +464,28 @@
             {/if}
             {#if message.steps?.length}
               <ul class="steps" aria-label="Looked up">
-                {#each message.steps as step, i (i)}<li>{step}</li>{/each}
+                {#each message.steps as step, i (i)}
+                  {@const running = message.status === 'streaming' && i === message.steps.length - 1}
+                  {@const source = sourceStep(step, docNames)}
+                  {#if source}
+                    {@const id = topic.docIds.find((d) => workspace.docs[d]?.name === source.doc)}
+                    <li>
+                      {source.verb} {id ? workspace.docName(id) : source.doc}{#if source.cites?.length}<button
+                          type="button"
+                          class="citation cite-icon"
+                          data-doc={source.doc}
+                          data-page={source.cites[0].page}
+                          data-cites={JSON.stringify(source.cites)}
+                          aria-label={source.cites.map((c) => citeLabel(c)).join('; ')}>{@html BOOK_ICON}</button
+                        >{/if}
+                    </li>
+                  {:else}
+                    <li><span class:thinking={running && ongoing(step)}>{stepLabel(step, running)}</span></li>
+                  {/if}
+                {/each}
               </ul>
             {/if}
-            {#if message.status === 'streaming' && !message.text && !message.thinking}
+            {#if message.status === 'streaming' && !message.text && !message.thinking && !stepRunning(message)}
               <span class="thinking">{message.mode === 'quiz' ? 'Writing a quiz…' : 'Thinking…'}</span>
             {:else if message.status === 'streaming' && !message.text}
               <!-- Still thinking: the row above says so. -->
@@ -439,6 +506,8 @@
                 quiz={message.quiz}
                 docs={citable(index)}
                 onpick={(question, choice) => workspace.answerQuiz(topic.id, message.id, question, choice)}
+                ontype={(question, text) => workspace.typeQuiz(topic.id, message.id, question, text)}
+                onhint={(question) => workspace.showQuizHint(topic.id, message.id, question)}
                 onopen={(question) => (message.openCard = question)}
               />
             {/if}
@@ -494,7 +563,7 @@
               <span>
                 From
                 {#if original}
-                  <button type="button" class="link" title={`Open ${chatTitle(original)}`} onclick={() => openChat(original.id)}
+                  <button type="button" class="link" onclick={() => openChat(original.id)}
                     >{chatTitle(original)}</button
                   >
                 {:else}
@@ -539,7 +608,7 @@
         {#if topic.context}
           {@const context = topic.context}
           <div class="attached" aria-label="Attached to your question">
-            <button type="button" class="chip" title={chipTitle(context)} onclick={() => onreveal?.(context)}>
+            <button type="button" class="chip" onclick={() => onreveal?.(context)}>
               {#if context.thumbnail}<img src={context.thumbnail} alt="" />{/if}
               <span>{chipName(context)}</span>
               {#if context.selection}<span class="quote">“{context.selection}”</span>{/if}
@@ -548,19 +617,17 @@
               type="button"
               class="remove"
               aria-label="Remove from your question"
-              title="Remove (Esc)"
               onclick={() => workspace.clearContext(topic.id)}>×</button
             >
           </div>
         {/if}
         {#if topic.quote}
           <div class="attached" aria-label="Replying to">
-            <blockquote class="quoted" title={topic.quote}>{topic.quote}</blockquote>
+            <blockquote class="quoted">{topic.quote}</blockquote>
             <button
               type="button"
               class="remove"
               aria-label="Remove the quote"
-              title="Remove (Esc)"
               onclick={() => workspace.clearQuote(topic.id)}>×</button
             >
           </div>
@@ -581,7 +648,6 @@
                 type="button"
                 class="send stop"
                 aria-label="Stop answering"
-                title="Stop answering"
                 onclick={() => {
                   workspace.stop(topic.id)
                   composer?.focus()
@@ -594,7 +660,6 @@
                 type="submit"
                 class="send"
                 aria-label="Send"
-                title="Send (Enter)"
                 disabled={!workspace.canSend(topic.id)}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 10l-5 5 5 5" /><path d="M20 4v7a4 4 0 0 1-4 4H4" /></svg>
@@ -617,17 +682,17 @@
         <div class="answer-settings">
           <Dropdown
             label="Model"
-            value={model}
+            value={settings.model}
             options={MODELS.map((m) => ({ value: m.id, label: m.name, title: m.hint }))}
-            onchange={(id) => (model = id)}
+            onchange={(id) => setModel(id)}
             onpicked={focus}
             align="right"
           />
           <Dropdown
             label="Effort"
-            value={effort}
+            value={settings.effort}
             options={EFFORTS.map((e) => ({ value: e.id, label: e.name, title: e.hint }))}
-            onchange={(id) => (effort = id)}
+            onchange={(id) => setEffort(id)}
             onpicked={focus}
             align="right"
             plain
@@ -639,6 +704,10 @@
     {/if}
   </div>
 </aside>
+
+{#if topic}
+  <CitationCard {workspace} hover={citeHover} cites={hoveredCites} docIds={topic.docIds} sections={citeSections} onopen={openCite} />
+{/if}
 
 <style>
   /* In the layout (not floating), so the PDF narrows and nothing is covered. */
@@ -769,6 +838,8 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+    /* Nothing in an answer may make the whole log scroll sideways; wide maths scrolls in its own block. */
+    overflow-x: hidden;
     display: flex;
     flex-direction: column;
     gap: var(--message-gap);
@@ -788,6 +859,10 @@
   .text.markdown {
     white-space: normal;
   }
+  /* Roomier reading text, close to the Claude app: taller lines and a full blank line between paragraphs. */
+  .message .text {
+    line-height: 1.65;
+  }
   .markdown :global(:first-child) {
     margin-top: 0;
   }
@@ -800,18 +875,27 @@
   .markdown :global(pre),
   .markdown :global(table),
   .markdown :global(blockquote) {
-    margin: 0 0 0.6em;
+    margin: 0 0 1em;
   }
   .markdown :global(ul),
   .markdown :global(ol) {
     padding-left: 1.4em;
   }
+  .markdown :global(li + li) {
+    margin-top: 0.35em;
+  }
   .markdown :global(h1),
   .markdown :global(h2),
   .markdown :global(h3),
   .markdown :global(h4) {
-    font-size: 1em;
-    margin: 0.8em 0 0.4em;
+    font-size: 1.05em;
+    font-weight: 600;
+    line-height: 1.35;
+    margin: 1.4em 0 0.5em;
+  }
+  .markdown :global(h1),
+  .markdown :global(h2) {
+    font-size: 1.15em;
   }
   .markdown :global(code) {
     font-size: 0.9em;
@@ -857,11 +941,52 @@
   .markdown :global(.citation:hover) {
     text-decoration-style: solid;
   }
+  /* A citation in parentheses is a small book icon after the claim; its card names the source. */
+  .messages :global(.cite-icon) {
+    border: none;
+    background: none;
+    font: inherit;
+    cursor: pointer;
+    position: relative;
+    display: inline-block;
+    margin-left: 0.2em;
+    padding: 0 0.1em;
+    border-radius: 0.25em;
+    color: var(--muted);
+    text-decoration: none;
+    line-height: 1;
+    vertical-align: -0.1em;
+  }
+  .messages :global(.cite-icon:hover),
+  .messages :global(.cite-icon:focus-visible) {
+    color: var(--accent);
+    background: var(--hover);
+  }
+  .messages :global(.cite-book) {
+    width: 0.95em;
+    height: 0.95em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.4;
+    stroke-linejoin: round;
+  }
+  .markdown :global(.cite-keep) {
+    white-space: nowrap;
+  }
+  /* The citation's text, hidden but kept for copying. */
+  .markdown :global(.cite-copy) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   /* Wide equations scroll sideways instead of overflowing the panel. */
   .markdown :global(.math-display) {
     overflow-x: auto;
     overflow-y: hidden;
-    margin: 0 0 0.6em;
+    margin: 0 0 1em;
   }
   .markdown :global(.katex-display) {
     margin: 0.25em 0;
@@ -870,6 +995,13 @@
   .markdown :global(.katex) {
     font-size: 1.1em;
     white-space: nowrap;
+  }
+  .markdown :global(.math-long .katex) {
+    white-space: normal;
+  }
+  /* $$…$$ written inside a sentence is a display formula too, so it scrolls the same way. */
+  .markdown :global(span.math-display) {
+    display: block;
   }
 
   .message.user {
@@ -884,14 +1016,9 @@
   }
 
   /* With no box, a Socratic answer is marked by a coloured line down its left, matching the question box's shade in that mode. */
-  .message.socratic,
-  .message.quiz {
+  .message.socratic {
     padding-left: 0.75rem;
     box-shadow: inset 2px 0 0 var(--socratic);
-  }
-  /* A quiz's line has the quiz colour. */
-  .message.quiz {
-    box-shadow: inset 2px 0 0 var(--quiz);
   }
   /* A session or a quiz may start with nothing typed, so its message says what it is. */
   .session-start {
@@ -920,7 +1047,7 @@
     align-items: center;
     gap: 0.2rem;
     padding: 0.1rem 0.3rem 0.1rem 0;
-    border-radius: 0.375rem;
+    border-radius: var(--radius);
     list-style: none;
     cursor: pointer;
     user-select: none;
@@ -1182,7 +1309,7 @@
     min-width: 0;
     padding: 0.25rem;
     border: 1px solid var(--border);
-    border-radius: 0.375rem;
+    border-radius: var(--radius);
     background: var(--surface);
     color: inherit;
     font: inherit;
@@ -1235,7 +1362,7 @@
     font: inherit;
     font-size: 1.1rem;
     padding: 0.25rem 0.5rem;
-    border-radius: 0.375rem;
+    border-radius: var(--radius);
     cursor: pointer;
   }
   .remove:hover {

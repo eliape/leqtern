@@ -4,6 +4,7 @@ search the indexes and the PDFs' text, look at a document's outline, and
 read pages.
 """
 
+import asyncio
 import base64
 import math
 import re
@@ -182,7 +183,9 @@ class Toolbox:
         """Run a tool. Returns tool-result content: text, or text and image blocks."""
         try:
             if name == "search":
-                return self.search(SearchInput.model_validate(raw))
+                # Off the event loop: a big topic's text takes a moment to score, and answers
+                # streaming meanwhile shouldn't wait for it.
+                return await asyncio.to_thread(self.search, SearchInput.model_validate(raw))
             if name == "get_outline":
                 return self.outline(OutlineInput.model_validate(raw))
             if name == "read_pages":
@@ -290,6 +293,8 @@ class Toolbox:
         outside = [p for p in pages if not 1 <= p <= d.info.page_count]
         if outside:
             raise ToolError(f"{d.info.name} has PDF pages 1–{d.info.page_count}; not {outside}.")
+        as_text = [n for n in pages if not (d.info.pages[n - 1].scanned or args.images)]
+        drawn = await self.library.drawings(d.info.id, as_text) if as_text else set()
         blocks: list[dict[str, Any]] = []
         for n in pages:
             page = d.info.pages[n - 1]
@@ -309,8 +314,64 @@ class Toolbox:
                     }
                 )
             else:
-                blocks.append({"type": "text", "text": f"{header}\n{page.text}"})
+                text = f"{header}\n{page.text}"
+                missing = left_out(d.index, n, n in drawn)
+                if missing:
+                    text += f"\n\n[{missing}]"
+                blocks.append({"type": "text", "text": text})
         return blocks
+
+
+# Index entries whose content a page's extracted text garbles or leaves out.
+VISUAL_KINDS = ("figure", "table", "equation")
+# At most this many of them are named in a page's note.
+MAX_VISUAL_NAMES = 4
+
+
+def left_out(index: DocIndex | None, page: int, drawings: bool) -> str:
+    """
+    A note for a page read as text that has figures, tables, numbered equations or drawings,
+    which its text leaves out or garbles, so the model knows to look at it as an image.
+    """
+    names = [
+        e.name
+        for e in (index.entries if index else [])
+        if e.kind in VISUAL_KINDS and page in e.pages
+    ]
+    names = list(dict.fromkeys(names))
+    if not names and not drawings:
+        return ""
+    if names:
+        shown = ", ".join(names[:MAX_VISUAL_NAMES])
+        if len(names) > MAX_VISUAL_NAMES:
+            shown += f" and {len(names) - MAX_VISUAL_NAMES} more"
+        what = f"has {shown}"
+        if drawings:
+            what += " and drawings"
+    else:
+        what = "has pictures or drawings"
+    return (
+        f"This page {what}, which the text above leaves out or garbles. If they matter, "
+        "read it again with images."
+    )
+
+
+async def lookup(toolbox: Toolbox, block: Any) -> dict[str, Any]:
+    """
+    Run one of the model's lookup calls (a tool_use block) and give its tool_result: what was
+    found, or the problem with the call, for the model to try again differently.
+    """
+    try:
+        content = await toolbox.run(block.name, block.input)
+    except ToolError as error:
+        message = str(error)
+        return {
+            "type": "tool_result",
+            "tool_use_id": block.id,
+            "content": message,
+            "is_error": True,
+        }
+    return {"type": "tool_result", "tool_use_id": block.id, "content": content}
 
 
 def match(query: list[str], phrase: str, name: str, description: str) -> float:
@@ -325,12 +386,34 @@ def match(query: list[str], phrase: str, name: str, description: str) -> float:
     return score if covered >= max(1, math.ceil(len(set(query)) / 2)) else 0.0
 
 
+# Each document's pages as counted words, by document id. Ids are hashes of the PDF's bytes, so a
+# document's pages never change under its id. Kept for the most recently searched documents.
+_PAGE_TERMS: dict[str, list[Counter[str]]] = {}
+PAGE_TERMS_KEPT = 32
+
+
+def page_terms(doc: DocInfo) -> list[Counter[str]]:
+    """The counted words of each of a document's pages, worked out once per document."""
+    counted = _PAGE_TERMS.pop(doc.id, None)
+    if counted is None or len(counted) != len(doc.pages):
+        counted = [Counter(terms(p.text)) for p in doc.pages]
+    _PAGE_TERMS[doc.id] = counted
+    while len(_PAGE_TERMS) > PAGE_TERMS_KEPT:
+        _PAGE_TERMS.pop(next(iter(_PAGE_TERMS)))
+    return counted
+
+
 def search_pages(docs: list[TopicDoc], query: list[str], phrase: str) -> list[str]:
     """Pages whose text matches, ranked like BM25, with a snippet around the first match."""
-    pages = [(d, p) for d in docs for p in d.info.pages if p.text.strip()]
+    pages: list[tuple[TopicDoc, Any]] = []
+    counted: list[Counter[str]] = []
+    for d in docs:
+        for p, counts in zip(d.info.pages, page_terms(d.info), strict=True):
+            if p.text.strip():
+                pages.append((d, p))
+                counted.append(counts)
     if not pages:
         return []
-    counted = [Counter(terms(p.text)) for _, p in pages]
     avg_len = sum(sum(c.values()) for c in counted) / len(counted) or 1
     unique = set(query)
     df = {t: sum(1 for c in counted if t in c) for t in unique}

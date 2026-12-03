@@ -19,6 +19,13 @@
     page?: number
     /** The page to open the PDF at, e.g. where the reader was last time. */
     startPage?: number
+    /** The zoom to open at, where the reader left it last time. Without one the page is fitted. */
+    startZoom?: number
+    /**
+     * Called when the reader zooms by hand, with the new zoom, or undefined when they fit the
+     * width again. Zooming that follows the chat is not reported, so the chosen zoom is kept.
+     */
+    onzoomchange?: (zoom: number | undefined) => void
     pageCount?: number
     /** Current zoom, where 1 is 100%. */
     scale?: number
@@ -36,6 +43,11 @@
      * chat, shrinks to fit when the chat opens and grows back when it closes.
      */
     followChat?: boolean
+    /**
+     * Whether the pinned topics sidebar takes room on the left. Like the chat, the page shrinks
+     * to fit as it slides in and grows back as it goes, unless zoomed by hand meanwhile.
+     */
+    sidebarPinned?: boolean
     /**
      * What a left click does: with `ask`, clicking a spot or selecting text calls `onpick`;
      * with `select`, clicks and selections are the browser's own.
@@ -59,12 +71,15 @@
     data,
     page = $bindable(1),
     startPage = 1,
+    startZoom,
+    onzoomchange,
     pageCount = $bindable(0),
     scale = $bindable(1),
     marker,
     reserve = 0,
     chatOpen = false,
     followChat = false,
+    sidebarPinned = false,
     tool = 'select',
     onpick,
     oncontextpick,
@@ -87,9 +102,16 @@
       linkService.setViewer(pdfViewer)
       // Fit new documents to the window width, like most PDF readers.
       eventBus.on('pagesinit', () => {
-        if (followChat) openBesideChat(pdfViewer)
+        if (startZoom) openAtZoom(pdfViewer, startZoom)
+        else if (followChat) openBesideChat(pdfViewer)
         else fitWidth(pdfViewer)
         if (startPage > 1 && startPage <= pdfViewer.pagesCount) pdfViewer.currentPageNumber = startPage
+        // A citation clicked while the PDF was still opening.
+        if (pendingReveal) {
+          const pick = pendingReveal
+          pendingReveal = undefined
+          reveal(pick)
+        }
       })
       eventBus.on('pagechanging', (e: { pageNumber: number }) => (page = e.pageNumber))
       eventBus.on('scalechanging', (e: { scale: number }) => (scale = e.scale))
@@ -140,6 +162,17 @@
       shrunk = undefined
       pdfViewer.currentScale = start
     }
+  }
+
+  /** Open at the reader's own zoom; if the chat is open and it follows the chat, shrunk to fit beside it. */
+  function openAtZoom(pdfViewer: PDFViewer, zoom: number) {
+    shrunk = undefined
+    const room = chatReserve()
+    if (followChat && chatOpen && room) {
+      const fit = fitScale(pdfViewer, container.clientWidth)
+      if (zoom > fit + 0.005) shrunk = { from: zoom, to: fit }
+    }
+    pdfViewer.currentScale = shrunk?.to ?? zoom
   }
 
   // Follow the chat opening and closing (not the first value: openBesideChat sees to that).
@@ -201,6 +234,82 @@
     if (resize) cancelAnimationFrame(resize.frame)
   })
 
+  // Dragging the open chat's edge changes the viewer's width: keep the page fitted beside it,
+  // never growing past the reader's own zoom, unless they zoomed by hand while it was open.
+  // Window resizes count too. The slides above handle their own widths.
+  $effect(() => {
+    let lastWidth = container.clientWidth
+    const observer = new ResizeObserver(() => {
+      const width = container.clientWidth
+      const was = lastWidth
+      lastWidth = width
+      if (width === was || !followChat || !chatOpen || resize || sideFrame !== undefined) return
+      untrack(() => fitBesideChat(width))
+    })
+    observer.observe(container)
+    return () => observer.disconnect()
+  })
+
+  function fitBesideChat(width: number) {
+    if (!viewer?.pagesCount) return
+    const fit = fitScale(viewer, width)
+    const untouched = shrunk && Math.abs(viewer.currentScale - shrunk.to) < 0.005
+    if (shrunk && !untouched) return
+    const from = shrunk?.from ?? viewer.currentScale
+    const target = Math.min(from, fit)
+    if (!shrunk && target >= viewer.currentScale - 0.005) return
+    zoomTo(target)
+    shrunk = { from, to: viewer.currentScale }
+  }
+
+  // The pinned sidebar: the zoom before it came and the zoom it shrank to, and its slide under way.
+  let sideShrunk: { from: number; to: number } | undefined
+  let sideFrame: number | undefined
+  let sidebarWasPinned: boolean | undefined
+  $effect(() => {
+    const pinned = sidebarPinned
+    untrack(() => {
+      const was = sidebarWasPinned
+      sidebarWasPinned = pinned
+      if (was !== undefined && was !== pinned) resizeWithSidebar(pinned)
+    })
+  })
+
+  function resizeWithSidebar(opening: boolean) {
+    if (!viewer?.pagesCount) return
+    const room = 18 * parseFloat(getComputedStyle(document.documentElement).fontSize)
+    if (sideFrame !== undefined) cancelAnimationFrame(sideFrame)
+    sideFrame = undefined
+    const startWidth = container.clientWidth
+    const endWidth = opening ? startWidth - room : startWidth + room
+    let target: number
+    if (opening) {
+      const fit = fitScale(viewer, endWidth)
+      sideShrunk = viewer.currentScale > fit + 0.005 ? { from: viewer.currentScale, to: fit } : undefined
+      if (!sideShrunk) return
+      target = fit
+    } else {
+      const untouched = sideShrunk && Math.abs(viewer.currentScale - sideShrunk.to) < 0.005
+      const from = sideShrunk?.from
+      sideShrunk = undefined
+      if (!untouched || from === undefined) return
+      target = from
+    }
+    const startScale = viewer.currentScale
+    const started = performance.now()
+    const step = () => {
+      const p = progress(startWidth, endWidth, container.clientWidth)
+      const done = p >= 1 || performance.now() - started > 600
+      zoomTo(done ? target : startScale + (target - startScale) * p)
+      sideFrame = done ? undefined : requestAnimationFrame(step)
+    }
+    sideFrame = requestAnimationFrame(step)
+  }
+
+  $effect(() => () => {
+    if (sideFrame !== undefined) cancelAnimationFrame(sideFrame)
+  })
+
   /** Zoom to `value` around the reading line, drawing the pages properly once it settles. */
   function zoomTo(value: number) {
     if (!viewer || Math.abs(value - viewer.currentScale) < 0.005) return
@@ -218,6 +327,7 @@
     if (!viewer) return
     target = Math.min(25, Math.max(0.1, (target ?? viewer.currentScale) * factor))
     viewer.updateScale({ scaleFactor: target / viewer.currentScale, origin, drawingDelay: 120 })
+    onzoomchange?.(target)
     clearTimeout(targetTimer)
     targetTimer = setTimeout(() => (target = undefined), 200)
   }
@@ -265,7 +375,7 @@
     // On a Mac, ctrl+click opens this menu too; the release that follows is not a click.
     down = undefined
     if (!oncontextpick || !(event.target instanceof Element) || event.target.closest(NOT_PICKABLE)) return
-    const pick = selected ?? pickAtPoint(event.target, event.clientX, event.clientY)
+    const pick = selected ?? pickAtPoint(event.target, event.clientX, event.clientY, { anywhere: true })
     if (!pick) return
     event.preventDefault()
     oncontextpick(pick, { x: event.clientX, y: event.clientY })
@@ -402,9 +512,16 @@
     return pdfDocument ? headings(pdfDocument) : Promise.resolve([])
   }
 
-  /** Scroll to a picked spot and flash it. */
+  /** A spot to show once the PDF has opened, asked for before it had. */
+  let pendingReveal: Pick | undefined
+
+  /** Scroll to a picked spot and flash it; before the PDF has opened, once it has. */
   export function reveal(pick: Pick) {
-    if (!viewer || pick.page < 1 || pick.page > viewer.pagesCount) return
+    if (!viewer || !viewer.pagesCount) {
+      pendingReveal = pick
+      return
+    }
+    if (pick.page < 1 || pick.page > viewer.pagesCount) return
     const view = viewer.getPageView(pick.page - 1) as { viewport: { width: number; height: number; convertToPdfPoint(x: number, y: number): number[] } } | undefined
     const spot = pick.box ? { x: pick.box.x, y: pick.box.y } : pick.point
     // Leave some of the page above the spot in view.
@@ -475,15 +592,27 @@
   }
   export function zoomIn() {
     viewer?.increaseScale()
+    zoomedByHand()
   }
   export function zoomOut() {
     viewer?.decreaseScale()
+    zoomedByHand()
+  }
+  /** Report a zoom the reader chose, so it is there next time the PDF opens. */
+  function zoomedByHand() {
+    if (viewer) onzoomchange?.(viewer.currentScale)
   }
   /** Set zoom to a number (1 = 100%) or a PDF.js preset like 'page-width' or 'page-fit'. */
   export function setZoom(value: number | 'page-width' | 'page-fit' | 'auto') {
     if (!viewer) return
-    if (value === 'page-width') fitWidth(viewer)
-    else viewer.currentScaleValue = String(value)
+    if (value === 'page-width') {
+      // Back to the default: fitted to the width (and following the chat, if it does).
+      fitWidth(viewer)
+      onzoomchange?.(undefined)
+    } else {
+      viewer.currentScaleValue = String(value)
+      zoomedByHand()
+    }
   }
 </script>
 

@@ -18,8 +18,18 @@ from PIL import Image
 from pydantic import BaseModel, Field, ValidationError
 
 from .hints import HINTS_TOOL, Hints, HintsInput, OpenCard, answer_text, open_text
-from .quiz import QUIZ_TOOL, Quiz, QuizRecord, WrittenQuiz, arrange, quiz_text, results_text
-from .tools import TOOLS, Toolbox, ToolError, TopicDoc, catalogue, overview
+from .library import labelled_page as page_name
+from .quiz import (
+    MAX_TYPED_SHARE,
+    QUIZ_TOOL,
+    Quiz,
+    QuizRecord,
+    WrittenQuiz,
+    arrange,
+    quiz_text,
+    results_text,
+)
+from .tools import TOOLS, Toolbox, TopicDoc, catalogue, lookup, overview
 from .usage import UsageLog, call_from_response
 
 # The default answering model; ANSWER_MODEL in backend/.env overrides it.
@@ -65,7 +75,9 @@ read neighbouring pages when a lookup finds too little. Read the pages before re
 expects, look at the topic's exams and their solutions; for what the course covers, its \
 syllabus; for notation and standard results, its formula sheets. Limit a search to them with \
 its docs option.
-- Use the images option of read_pages for equations, figures, tables and diagrams.
+- Use the images option of read_pages for equations, figures, tables and diagrams. A page \
+read as text says when it has figures, tables, equations or drawings that its text leaves \
+out: when the question is about them, read that page again with images.
 - When lookups don't depend on each other, make them together in one step (several tool calls \
 at once) rather than one after another.
 - Keep lookups proportionate: a few searches and reads, not the whole topic.
@@ -74,16 +86,34 @@ Citing: cite the pages you actually read or were shown, never the index or summa
 each citation as (file name, p. N) or (file name, pp. N–M), with the document's file name \
 exactly as the document list gives it (not its alias like D1) and PDF page numbers, e.g. \
 (book.pdf, p. 41). \
-Keep this form even when answering in another language: the chat turns it into a link to the \
-page. If the topic does not contain the answer, say so, then answer from general knowledge and \
-say that you are doing so.
+Put each citation at the end of the sentence it supports, just before the full stop, not \
+gathered at the end of a paragraph; several sources for one claim go in one pair of \
+parentheses, separated by semicolons. Keep this form even when answering in another language: \
+the chat turns it into a small link to the page. If the topic does not contain the answer, say \
+so, then answer from general knowledge and say that you are doing so.
 
-Explain in a way that helps them understand, not only what the answer is. Keep answers short by \
-default: answer the question directly and give the key idea in a few short paragraphs. Go into \
-longer derivations, worked examples or background when they ask for more. The chat renders \
-Markdown, so use it where it helps (short paragraphs, lists, **bold** for key terms), but keep \
-answers conversational rather than report-like. Write all maths in LaTeX: $...$ inline and \
-$$...$$ on its own line for display equations. Write a literal dollar sign as \\$.
+Teaching: answer like a patient tutor, at their level.
+- Assume only what the topic's documents have covered up to where they are reading. When \
+unsure what they know, aim a little lower and offer to skip ahead.
+- Keep answers light: one idea per answer, in plain words, with as few symbols and equations \
+as it takes. Explaining a few steps properly beats rushing through many: stop at a natural \
+point and offer to go on.
+- Make every step one they can follow. Say why it is taken and where each thing comes from \
+(an earlier equation, a definition, a result in the topic, cited). Split any step that does two \
+things.
+- The first time you use a named result, symbol or quantity, say in a line what it is. If it is \
+not in the topic, say it is general knowledge.
+- Give the idea and a concrete example before the formal version.
+- When a question shows confusion, find the step or misconception behind it and fix that rather \
+than explaining everything again.
+- For an exercise they are meant to solve, give the next step or a hint unless they ask for the \
+solution.
+- Tie new ideas to what they have seen before.
+- After a real explanation (not a quick lookup), end with one short question to check they \
+followed.
+The chat renders Markdown, so use it where it helps (short paragraphs, lists, **bold** for key \
+terms), but keep answers conversational rather than report-like. Write all maths in LaTeX: \
+$...$ inline and $$...$$ on its own line for display equations. Write a literal dollar sign as \\$.
 
 Socratic sessions: they can ask you to teach them something by asking them questions instead \
 of explaining it. Their turns in such a session start with [Socratic]. In a session:
@@ -102,10 +132,9 @@ Turns without [Socratic] are ordinary questions: answer them as usual. The first
 session starts with [Socratic session ended], because they switched back to normal answers: \
 stop asking them questions and answer directly.
 
-Quizzes: when they ask to be quizzed or tested, write a multiple-choice quiz with make_quiz \
-rather than questions in your answer, except in a Socratic session. They click through it in \
-the chat, and how they did comes back in a turn starting with [Quiz results]. When you write a \
-quiz:
+Quizzes: when they ask to be quizzed or tested, write a quiz with make_quiz rather than \
+questions in your answer, except in a Socratic session. They work through it in the chat, and \
+how they did comes back in a turn starting with [Quiz results]. When you write a quiz:
 - Ask 4 to 6 questions about what they pointed at or asked about, unless they ask for another \
 number. With nothing pointed at or named, quiz them on the section they are reading, up to \
 where they are and nothing after it.
@@ -125,6 +154,14 @@ the above".
 - Test application and analysis, not recall: no "what is the definition of". Mix questions \
 that set a short concrete scenario or problem and ask which idea or result applies, with \
 questions that show a flawed application or argument and ask exactly what goes wrong.
+- Most questions are multiple choice. Make a question typed (kind "typed") only where \
+producing the answer is the point and it can be checked against a short model answer: a \
+result to compute, a term or rule to name, a one-sentence reason. Never more than 2 in 5 \
+questions (or the share their quiz setting below gives), and none when nothing fits. Give a \
+typed question the model answer and the 1 to 3 key points an answer must get right, no wrong \
+answers; their answer is graded at the end.
+- Give each question a hint they can ask for, and a second for a hard one: a nudge first, \
+then something more concrete, never the answer and never pointing at an option.
 - Explain each right answer in a sentence or two. Don't cite pages as sources; refer to the \
 text only when it helps to look at something, e.g. "Look at equation (2.3) (book.pdf, p. 41)" \
 or "As in the worked example (book.pdf, p. 40)", in the citation form above.
@@ -133,9 +170,15 @@ or "As in the worked example (book.pdf, p. 40)", in the citation form above.
 In your other answers, use quiz results to adapt: build on what they know, and go over what \
 they got wrong when it comes up.
 
-Their earlier work: some questions come with notes on their earlier discussions in this topic: \
-problems they worked on or solved, what they struggled with and what they understood. Build on \
-them. Don't go over pitfalls they already got past unless they slip again. When a step is like \
+Their earlier work: the topic's struggles, if any, are listed at the end of these instructions, \
+and some questions come with more notes on their earlier discussions in this topic: problems \
+they worked on or solved, what they struggled with and what they understood. Build on them:
+- Explaining: pitch to where they are, and when a step touches a struggle, slow down there.
+- Hints: aim the first hint at the step they got stuck on before, if this exercise has it.
+- Quizzes about the section they are reading (nothing pointed at or named): include a \
+question on a struggle from that part, if there is one, with wrong answers from that mistake. \
+A quiz on what they pointed at or named covers it evenly.
+Don't go over pitfalls they already got past unless they slip again. When a step is like \
 one they took before, say so briefly, e.g. "As in Q6 a), take moments about the hinge." When \
 they run into something they struggled with before, point it out. A note can say in how many \
 discussions it came up: a struggle that keeps coming back is where they need help most, so \
@@ -226,15 +269,17 @@ class AskRequest(BaseModel):
     model: AnswerModel | None = Field(default=None, description="Defaults to ANSWER_MODEL")
     effort: Effort = Field(default=EFFORT, description="For answers and quizzes only")
     instructions: str = Field(default="", description="The reader's instructions, from Settings")
+    about: str = Field(
+        default="", description="What the reader wrote about themselves, in Settings"
+    )
     scope: str = Field(default="", description="The topic's syllabus or scope, and its purpose")
     conventions: str = Field(default="", description="Conventions answers in the topic follow")
-
-
-def page_name(page: int, label: str | None) -> str:
-    """'p. 12', or 'p. 12 (printed as "xii")' when the PDF's page label differs."""
-    if label and label != str(page):
-        return f'p. {page} (printed as "{label}")'
-    return f"p. {page}"
+    typed_share: float = Field(
+        default=MAX_TYPED_SHARE,
+        ge=0,
+        le=1,
+        description="The most of a quiz's questions that may be typed answers, from Settings",
+    )
 
 
 def describe(context: Context, alias: str | None = None) -> str:
@@ -382,14 +427,19 @@ def system_blocks(
     conventions: str = "",
     documents: str = "",
     cache: dict[str, str] = LONG_CACHE,
+    typed_share: float = MAX_TYPED_SHARE,
+    about_reader: str = "",
+    earlier_work: str = "",
 ) -> list[dict[str, Any]]:
     """
     Fixed instructions, the reader's own (set once in Settings, so they rarely change and
     stay cached with the rest), and the topic: its name, what the reader wrote about what
     it covers and what they study it for, the conventions it follows, and its indexed
-    documents (see `catalogue`), all cached.
+    documents (see `catalogue`), and what they struggled with there (see summary_text in
+    register.py), all cached.
     """
     own = instructions.strip()
+    reader = about_reader.strip()
     about = [f'The topic is called "{topic}".']
     if scope.strip():
         about.append(TOPIC_SCOPE.format(scope.strip()))
@@ -397,18 +447,44 @@ def system_blocks(
         about.append(TOPIC_CONVENTIONS.format(conventions.strip()))
     if documents:
         about.append(documents)
+    if typed_share != MAX_TYPED_SHARE:
+        about.append(typed_setting(typed_share))
+    if earlier_work.strip():
+        about.append(EARLIER_WORK.format(earlier_work.strip()))
     return [
         {"type": "text", "text": SYSTEM_PROMPT},
+        *([{"type": "text", "text": ABOUT_READER.format(reader)}] if reader else []),
         *([{"type": "text", "text": READER_INSTRUCTIONS.format(own)}] if own else []),
         {"type": "text", "text": "\n\n".join(about), "cache_control": {**cache}},
     ]
 
 
 def request_system(
-    request: AskRequest, documents: str = "", cache: dict[str, str] = LONG_CACHE
+    request: AskRequest,
+    documents: str = "",
+    cache: dict[str, str] = LONG_CACHE,
+    earlier_work: str = "",
 ) -> list[dict[str, Any]]:
     return system_blocks(
-        request.topic, request.instructions, request.scope, request.conventions, documents, cache
+        request.topic,
+        request.instructions,
+        request.scope,
+        request.conventions,
+        documents,
+        cache,
+        request.typed_share,
+        request.about,
+        earlier_work,
+    )
+
+
+def typed_setting(share: float) -> str:
+    """Their quiz setting for typed questions, when it is not the default."""
+    if share <= 0:
+        return "Their quiz setting: no typed questions, only multiple choice."
+    return (
+        f"Their quiz setting: at most {round(share * 100)}% of a quiz's questions typed "
+        "(still only where they fit)."
     )
 
 
@@ -428,6 +504,20 @@ uses another one:
 <topic_conventions>
 {}
 </topic_conventions>"""
+
+ABOUT_READER = """\
+What they wrote about themselves. Use it to pitch your answers: what you can assume they know, \
+and what to tie new ideas to:
+<about_reader>
+{}
+</about_reader>"""
+
+EARLIER_WORK = """\
+What they struggled with in this topic's earlier discussions, from the notes on them, \
+the struggles that keep coming back first:
+<earlier_work>
+{}
+</earlier_work>"""
 
 READER_INSTRUCTIONS = """\
 The reader's own instructions for every answer. Follow them; where they differ from the guidance \
@@ -523,10 +613,10 @@ def record_stopped(
     usage.record(call_from_response("answer", model, snapshot, seconds, stopped=True, **details))
 
 
-def written_quiz(raw: Any) -> Quiz | None:
+def written_quiz(raw: Any, typed_share: float = MAX_TYPED_SHARE) -> Quiz | None:
     """The quiz a make_quiz call wrote, arranged for the reader, or None if it is unusable."""
     try:
-        quiz = arrange(WrittenQuiz.model_validate(raw))
+        quiz = arrange(WrittenQuiz.model_validate(raw), typed_share=typed_share)
     except ValidationError:
         return None
     return quiz if quiz.questions else None
@@ -543,19 +633,20 @@ async def stream_answer(
     usage: UsageLog | None = None,
     model: str = MODEL,
     notes: dict[str, Any] | None = None,
+    earlier_work: str = "",
 ) -> AsyncIterator[Event]:
     """
     Yield the answer as events: {"type": "text"} pieces as they arrive, {"type": "thinking"}
     pieces of the summary of the model's thinking, a {"type": "step"} for each lookup the
     model makes, and a {"type": "quiz"} or {"type": "hints"} it shows. `notes` are the
-    register's notes for
-    the question, sent with it like the map, so they never break the history's cache.
+    register's notes for the question, sent with it like the map, so they never break the
+    history's cache; `earlier_work` is the register's summary, in the cached system prompt.
     """
     aliases = {d.info.id: d.alias for d in toolbox.docs.values()}
     newest = request.messages[-1].context if request.messages else None
     current = aliases.get(newest.doc_id or "") if newest else None
     documents = catalogue(list(toolbox.docs.values()))
-    system = request_system(request, documents)
+    system = request_system(request, documents, earlier_work=earlier_work)
     messages: list[Any] = build_messages(request, aliases)
     topic_map = map_block(list(toolbox.docs.values()), current)
     if messages and messages[-1]["role"] == "user":
@@ -660,7 +751,7 @@ async def stream_answer(
         lookups = [b for b in tool_uses if b.name not in shown]
         for block in tool_uses:
             if block.name == QUIZ_TOOL["name"]:
-                quiz = None if socratic else written_quiz(block.input)
+                quiz = None if socratic else written_quiz(block.input, request.typed_share)
                 if quiz is None:
                     why = "Not in a Socratic session." if socratic else "No usable questions."
                     results.append(tool_error(block.id, why))
@@ -684,11 +775,7 @@ async def stream_answer(
                 )
                 continue
             yield {"type": "step", "text": toolbox.describe(block.name, block.input)}
-            try:
-                content = await toolbox.run(block.name, block.input)
-                results.append({"type": "tool_result", "tool_use_id": block.id, "content": content})
-            except ToolError as error:
-                results.append(tool_error(block.id, str(error)))
+            results.append(await lookup(toolbox, block))
         if not lookups and not any(r.get("is_error") for r in results):
             # Hints end the answer: another round would only cost a closing line.
             break

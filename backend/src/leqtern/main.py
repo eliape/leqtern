@@ -23,13 +23,14 @@ from .flashcards import FlashcardRequest, make_flashcards, sync_vectors
 from .flashcards import Services as FlashcardServices
 from .index import Indexer
 from .library import Library
-from .quiz import QuizRecord, recommend
+from .quiz import QuizRecord, review
 from .register import (
     TIDY_AFTER,
     DiscussionRequest,
     Registers,
     notes_block,
     notes_for,
+    summary_text,
     tidy,
     valid_topic_id,
     write_notes,
@@ -125,6 +126,16 @@ def get_services() -> Services:
 ServicesDep = Annotated[Services, Depends(get_services)]
 
 
+def file_details(services: Services, doc_id: str) -> dict[str, Any]:
+    """The name the PDF was first uploaded under, and when (its file's time, in Unix seconds)."""
+    doc = services.library.get(doc_id)
+    source = services.library.folder(doc_id) / "source.pdf"
+    details: dict[str, Any] = {"file_name": doc.name} if doc else {}
+    if source.is_file():
+        details["uploaded"] = source.stat().st_mtime
+    return details
+
+
 @app.post("/api/docs")
 async def add_doc(request: Request, services: ServicesDep, name: str = Query("document.pdf")):
     """Store a PDF (sent as the request body) and start indexing it in the background."""
@@ -140,7 +151,7 @@ async def add_doc(request: Request, services: ServicesDep, name: str = Query("do
         logger.exception("Could not read %s", name)
         raise HTTPException(status_code=422, detail="Could not read this PDF.") from error
     services.indexer.enqueue(doc.id)
-    return {"id": doc.id, **services.indexer.doc_status(doc.id)}
+    return {"id": doc.id, **services.indexer.doc_status(doc.id), **file_details(services, doc.id)}
 
 
 @app.get("/api/docs/{doc_id}")
@@ -148,7 +159,7 @@ async def doc_status(doc_id: str, services: ServicesDep) -> dict[str, Any]:
     if services.library.get(doc_id) is None:
         raise HTTPException(status_code=404, detail="No such document.")
     services.indexer.resume(doc_id)
-    return {"id": doc_id, **services.indexer.doc_status(doc_id)}
+    return {"id": doc_id, **services.indexer.doc_status(doc_id), **file_details(services, doc_id)}
 
 
 @app.post("/api/docs/{doc_id}/index")
@@ -157,7 +168,7 @@ async def retry_index(doc_id: str, services: ServicesDep) -> dict[str, Any]:
     if services.library.get(doc_id) is None:
         raise HTTPException(status_code=404, detail="No such document.")
     services.indexer.retry(doc_id)
-    return {"id": doc_id, **services.indexer.doc_status(doc_id)}
+    return {"id": doc_id, **services.indexer.doc_status(doc_id), **file_details(services, doc_id)}
 
 
 @app.get("/api/docs/{doc_id}/pdf")
@@ -273,19 +284,22 @@ def error_message(error: Exception) -> str:
     return "Something went wrong while answering."
 
 
-async def register_notes(request: AskRequest, services: Services) -> dict[str, Any] | None:
+async def register_notes(
+    request: AskRequest, services: Services
+) -> tuple[dict[str, Any] | None, str]:
     """
     The topic's notes on earlier discussions for the newest question, when it gets any (see
-    notes_for), after waiting for notes still being written about a discussion just left.
+    notes_for), and the register's summary for the system prompt (see summary_text), after
+    waiting for notes still being written about a discussion just left.
     """
     if not request.topic_id or not valid_topic_id(request.topic_id):
-        return None
+        return None, ""
     try:
         register = await services.registers.settled(request.topic_id)
-        return notes_block(notes_for(register, request))
+        return notes_block(notes_for(register, request)), summary_text(register)
     except Exception:
         logger.exception("Could not read the register")
-        return None
+        return None, ""
 
 
 async def events(
@@ -297,7 +311,7 @@ async def events(
             services.library,
             topic_docs(services.library, services.indexer, request.docs, request.doc_names),
         )
-        notes = await register_notes(request, services)
+        notes, earlier_work = await register_notes(request, services)
         async for event in stream_answer(
             client,
             request,
@@ -305,6 +319,7 @@ async def events(
             services.usage,
             request.model or services.answer_model,
             notes=notes,
+            earlier_work=earlier_work,
         ):
             yield json.dumps(event) + "\n"
     except Exception as error:
@@ -334,18 +349,22 @@ async def quiz_recommendation(
     request: RecommendRequest,
     client: Annotated[anthropic.AsyncAnthropic, Depends(get_client)],
     services: ServicesDep,
-) -> dict[str, str | None]:
-    """What to review after a quiz, or no text when every answer was right."""
+) -> dict[str, Any]:
+    """
+    After a quiz: grades for its typed answers (by question, null for the rest) and what to
+    review, or no text when every answer was right.
+    """
     about = request.about
     asked = describe(about.context) if about.context else ""
     if about.text.strip():
         asked += f" They asked: {about.text.strip()}"
     try:
-        text = await recommend(client, request.topic, asked, request.quiz, services.usage)
+        result = await review(client, request.topic, asked, request.quiz, services.usage)
     except Exception as error:
         logger.exception("Recommendation failed")
         raise HTTPException(status_code=502, detail=error_message(error)) from error
-    return {"text": text}
+    grades = [g.model_dump() if g else None for g in result.grades]
+    return {"text": result.recommendation, "grades": grades}
 
 
 class TitleRequest(BaseModel):
@@ -539,7 +558,7 @@ async def add_cards(topic_id: str, request: AddCards, services: ServicesDep) -> 
             if card and card.type == "basic":
                 decks.edit(deck, card_id, card.model_copy(update={"type": "basic_reversed"}))
         services.decks.save(topic_id, deck)
-    await refresh_vectors(services, topic_id, deck)
+        await refresh_vectors(services, topic_id, deck)
     return {"added": [c.id for c in added], **deck_view(deck)}
 
 
@@ -557,7 +576,7 @@ async def edit_card(
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         services.decks.save(topic_id, deck)
-    await refresh_vectors(services, topic_id, deck)
+        await refresh_vectors(services, topic_id, deck)
     return {"card": card.model_dump(), **deck_view(deck)}
 
 
@@ -600,7 +619,9 @@ async def export_deck(topic_id: str, request: ExportRequest, services: ServicesD
 
 
 @app.delete("/api/topics/{topic_id}/deck")
-def forget_deck(topic_id: str, services: ServicesDep) -> dict[str, str]:
-    """Delete a topic's deck, when the topic is deleted."""
-    services.decks.delete(topic_register_id(topic_id))
+async def forget_deck(topic_id: str, services: ServicesDep) -> dict[str, str]:
+    """Delete a topic's deck, when the topic is deleted, after changes still being made to it."""
+    topic_register_id(topic_id)
+    async with services.decks.lock(topic_id):
+        services.decks.delete(topic_id)
     return {"status": "deleted"}

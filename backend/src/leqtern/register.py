@@ -66,6 +66,10 @@ MAX_SEEN = 300
 RECURRING = 2
 # At most this many recurring struggles go with a follow-up question.
 MAX_FOLLOW_UP = 2
+# The summary in the system prompt names at most this many struggles not got past yet, and
+# this many got past.
+SUMMARY_STRUGGLES = 6
+SUMMARY_GOT_PAST = 3
 # The register is tidied once this many notes were added or changed since the last tidy.
 TIDY_AFTER = 15
 # The tidy reads at most this many notes, the most recently updated.
@@ -210,6 +214,9 @@ class Registers:
     def delete(self, topic_id: str) -> None:
         self.path(topic_id).unlink(missing_ok=True)
         self.backup_path(topic_id).unlink(missing_ok=True)
+        # Copies of a damaged register kept aside go with the topic too.
+        for aside in self.root.glob(f"{self.path(topic_id).stem}.unreadable-*.json"):
+            aside.unlink(missing_ok=True)
 
     async def settled(self, topic_id: str) -> Register:
         """The topic's register once notes being written for it are done, or after a wait."""
@@ -264,15 +271,19 @@ def others(register: Register, chat_id: str | None) -> list[Note]:
     return [n for n in register.notes if not chat_id or n.chat_id != chat_id]
 
 
-def pick(register: Register, newest: Turn, chat_id: str | None) -> list[Note]:
+def pick(
+    register: Register, newest: Turn, chat_id: str | None, summed: set[str] | None = None
+) -> list[Note]:
     """
     The notes for a question: those about the pages it points at or sharing words with it,
     the closest first and heavier ones before lighter, then struggles not got past yet, the
-    ones that keep coming back first; at most MAX_NOTES.
+    ones that keep coming back first, unless they are in the summary (`summed`); at most
+    MAX_NOTES.
     """
+    summed = summed or set()
     notes = others(register, chat_id)
     if len(notes) <= MAX_NOTES:
-        return sorted(notes, key=lambda n: n.updated)
+        return sorted((n for n in notes if n.id not in summed), key=lambda n: n.updated)
     context = newest.context
     query = asked_words(newest)
 
@@ -291,7 +302,11 @@ def pick(register: Register, newest: Turn, chat_id: str | None) -> list[Note]:
     picked = matching[:MAX_NOTES]
     taken = {n.id for n in picked}
     struggles = sorted(
-        (n for n in notes if n.kind == "struggled" and not n.resolved and n.id not in taken),
+        (
+            n
+            for n in notes
+            if n.kind == "struggled" and not n.resolved and n.id not in taken | summed
+        ),
         key=lambda n: (-n.weight, -n.updated),
     )
     picked += struggles[: min(MAX_STRUGGLES, MAX_NOTES - len(picked))]
@@ -319,12 +334,39 @@ def follow_up(register: Register, request: AskRequest) -> list[Note]:
 
 
 def notes_for(register: Register, request: AskRequest) -> list[Note]:
-    """The notes that go with the newest question (see wants_notes and follow_up)."""
+    """
+    The notes that go with the newest question (see wants_notes and follow_up). Struggles
+    already in the register's summary in the system prompt only come again when they match
+    the question, to say they are about it.
+    """
     if not request.messages or request.messages[-1].role != "user":
         return []
     if wants_notes(request):
-        return pick(register, request.messages[-1], request.chat_id)
+        summed = {n.id for n in summary_notes(register)}
+        return pick(register, request.messages[-1], request.chat_id, summed)
     return follow_up(register, request)
+
+
+def summary_notes(register: Register) -> list[Note]:
+    """
+    What the system prompt always says about the reader's earlier work in the topic: the
+    struggles not got past yet, the ones that keep coming back first, then the ones got past
+    most recently. It changes only when notes are written, so it stays cached in between.
+    """
+    struggles = sorted(
+        (n for n in register.notes if n.kind == "struggled" and not n.resolved),
+        key=lambda n: (-n.weight, -n.updated),
+    )
+    got_past = sorted(
+        (n for n in register.notes if n.kind == "struggled" and n.resolved),
+        key=lambda n: -n.updated,
+    )
+    return struggles[:SUMMARY_STRUGGLES] + got_past[:SUMMARY_GOT_PAST]
+
+
+def summary_text(register: Register) -> str:
+    """The summary's lines, or "" for a register without struggles."""
+    return "\n".join(note_line(n) for n in summary_notes(register))
 
 
 def pages_text(pages: list[int]) -> str:

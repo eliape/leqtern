@@ -25,6 +25,12 @@ describe('renderMarkdown', () => {
     expect(div.textContent).not.toContain('$')
   })
 
+  it('lets long inline maths wrap and gives display maths written in a sentence its own block', () => {
+    expect(renderMarkdown('so $n - 1$ is')).not.toContain('math-long')
+    expect(renderMarkdown('so $V \\cdot W = V^0 W^0 - \\vec v \\cdot \\vec w \\ge 0$ holds')).toContain('class="math-long"')
+    expect(renderMarkdown('so $$x^2$$ holds')).toContain('class="math-display"')
+  })
+
   it('leaves prices and maths inside code alone', () => {
     expect(html('It costs $5 and $10.').textContent?.trim()).toBe('It costs $5 and $10.')
     expect(html('Use `$x$` to write maths.').querySelector('code')).toHaveTextContent('$x$')
@@ -56,7 +62,7 @@ describe('renderMarkdown', () => {
 
   const citations = (div: HTMLElement) =>
     [...div.querySelectorAll<HTMLAnchorElement>('a.citation')].map((c) => [
-      c.textContent?.replace(/\u00a0/g, ' '),
+      (c.getAttribute('aria-label') ?? c.textContent)?.replace(/\u00a0/g, ' '),
       c.dataset.doc,
       c.dataset.page,
     ])
@@ -70,7 +76,8 @@ describe('renderMarkdown', () => {
       ['book.pdf, p. 41', 'book.pdf', '41'],
       ['notes, pp. 3–5', 'notes.pdf', '3'],
     ])
-    expect(div.textContent?.replace(/\u00a0/g, ' ')).toContain('See (book.pdf, p. 41) and notes, pp. 3–5; not other.pdf')
+    // The text is kept (hidden inside the icon), so copying the answer keeps it.
+    expect(div.textContent?.replace(/\u00a0/g, ' ').replace(/\u2060/g, '')).toContain('See (book.pdf, p. 41) and notes, pp. 3–5; not other.pdf')
   })
 
   it('reads the other ways the model writes citations', () => {
@@ -80,17 +87,41 @@ describe('renderMarkdown', () => {
       docs,
     )
     expect(citations(div)).toEqual([
-      ['p. 12', 'notes.pdf', '12'],
-      ['pp. 14–15', 'notes.pdf', '14'],
+      ['notes.pdf, p. 12', 'notes.pdf', '12'],
+      ['notes.pdf, pp. 14–15', 'notes.pdf', '14'],
       // The alias means nothing to the reader, so the link shows the PDF's name.
       ['book.pdf, p. 41', 'book.pdf', '41'],
-      ['book.pdf p. 7', 'book.pdf', '7'],
-      ['book.pdf, page 8', 'book.pdf', '8'],
-      ['notes.pdf, s. 9', 'notes.pdf', '9'],
+      ['book.pdf, p. 7', 'book.pdf', '7'],
+      ['book.pdf, p. 8', 'book.pdf', '8'],
+      ['notes.pdf, p. 9', 'notes.pdf', '9'],
     ])
     // A page outside parentheses, or with no PDF to point at, stays text.
     expect(citations(html('Turn to p. 12.', docs))).toEqual([])
     expect(citations(html('As shown (p. 12).', { names: ['book.pdf', 'notes.pdf'] }))).toEqual([])
+  })
+
+  it('turns citations in parentheses into one book icon after the claim, with every place it cites', () => {
+    const docs = { names: ['a.pdf', 'b.pdf'] }
+    const div = html('It is linear (a.pdf, pp. 3–5; b.pdf, p. 9). See a.pdf, p. 2.', docs)
+    const icons = div.querySelectorAll<HTMLAnchorElement>('a.cite-icon')
+    expect(icons).toHaveLength(1)
+    expect(JSON.parse(icons[0].dataset.cites!)).toEqual([
+      { doc: 'a.pdf', page: 3, end: 5 },
+      { doc: 'b.pdf', page: 9 },
+    ])
+    expect(icons[0].getAttribute('aria-label')).toBe('a.pdf, pp. 3–5; b.pdf, p. 9')
+    // The icon follows the sentence's full stop; the parentheses are gone from view.
+    const p = div.querySelector('p')!.cloneNode(true) as HTMLElement
+    p.querySelectorAll('.cite-copy').forEach((c) => c.remove())
+    p.querySelector('a.cite-icon')!.replaceWith('[icon]')
+    const shown = p.textContent!.replace(/\u2060/g, '')
+    expect(shown.startsWith('It is linear.[icon] See ')).toBe(true)
+    // A citation written into the sentence stays a text link.
+    expect(div.querySelectorAll('a.citation:not(.cite-icon)')).toHaveLength(1)
+    // Copying gives back the original text.
+    const range = document.createRange()
+    range.selectNodeContents(div)
+    expect(selectedMarkdown(range).replace(/\u00a0/g, ' ')).toBe('It is linear (a.pdf, pp. 3–5; b.pdf, p. 9). See a.pdf, p. 2.')
   })
 
   it('leaves citations as text when no PDFs are given', () => {

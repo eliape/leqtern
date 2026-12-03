@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { BackendError, fetchIndexSections, fetchSavedWorkspace, saveWorkspace } from './lib/api'
   import { chatReserve } from './lib/chatWidth'
   import ChatPanel from './lib/ChatPanel.svelte'
@@ -15,9 +15,12 @@
   import { isPdfFile } from './lib/pages'
   import { savedTool, saveTool, type Tool } from './lib/tools'
   import SettingsDialog from './lib/SettingsDialog.svelte'
-  import { savedZoomFollowsChat } from './lib/chatZoom'
+  import { settings } from './lib/settings.svelte'
   import TopicProfileDialog from './lib/TopicProfileDialog.svelte'
   import TopicsSidebar from './lib/TopicsSidebar.svelte'
+  import AddSourceMenu from './lib/AddSourceMenu.svelte'
+  import SourceCard from './lib/SourceCard.svelte'
+  import { CardHover } from './lib/cardHover.svelte'
   import { chatTitle, type FlashcardSource, type Mode, Workspace } from './lib/workspace.svelte'
 
   const workspace = new Workspace()
@@ -39,14 +42,18 @@
       const saved = await fetchSavedWorkspace()
       revision = typeof saved.revision === 'number' ? saved.revision : 0
       const docIds = workspace.restore(saved)
-      for (const id of docIds) workspace.index(id)
+      // Archived topics' PDFs are left alone (asking about one resumes its indexing) until the
+      // topic is opened or brought back.
+      for (const id of docIds) if (!workspace.topicOf(id)?.archived) workspace.index(id)
       restored = true
     } catch {
       error = 'Could not load your saved topics. Is the backend running? Reload to try again.'
     }
   })
 
-  let unsaved: string | undefined
+  // What changed since the last save, turned into text only when it is sent: building the text
+  // for every change (each page turn) would mean writing out every chat each time.
+  let unsaved: (() => string) | undefined
   // What the last save sent, to send again when there is nothing new but PDFs to delete.
   let lastSaved: string | undefined
   let saveTimer: ReturnType<typeof setTimeout> | undefined
@@ -65,9 +72,10 @@
   function saveNow(closing = false) {
     clearTimeout(saveTimer)
     if (staleTab || (saving && !closing)) return
-    const json = unsaved ?? (workspace.hasReleased() ? lastSaved : undefined)
-    if (json === undefined) return
+    const json = unsaved ? unsaved() : workspace.hasReleased() ? lastSaved : undefined
     unsaved = undefined
+    // Nothing new to save (a change that isn't saved, like which quiz card is on show).
+    if (json === undefined || (json === lastSaved && !workspace.hasReleased())) return
     saving = true
     const release = workspace.takeReleased()
     const keepalive = closing && json.length < KEEPALIVE_LIMIT
@@ -89,7 +97,7 @@
           return
         }
         workspace.rerelease(release)
-        unsaved ??= json
+        unsaved ??= () => json
         error = 'Could not save your topics. Is the backend running?'
       })
       .finally(() => {
@@ -107,18 +115,84 @@
 
   // Save shortly after each change, and right away when the page is hidden or closed.
   $effect(() => {
-    const json = JSON.stringify(workspace.snapshot())
+    const snapshot = workspace.snapshot()
     if (!restored) return
-    unsaved = json
+    unsaved = () => JSON.stringify(snapshot)
     clearTimeout(saveTimer)
     saveTimer = setTimeout(saveNow, 500)
   })
 
-  // Every load starts with the topics open and the chat closed.
-  let sidebarOpen = $state(true)
+  // The topics sidebar peeks out while its button or the sidebar itself is hovered, and stays
+  // once pinned by clicking the button. Pinned is remembered in this browser.
+  const PINNED_KEY = 'leqtern.sidebarPinned'
+  function savedSidebarPinned() {
+    try {
+      return localStorage.getItem(PINNED_KEY) === '1'
+    } catch {
+      return false
+    }
+  }
+  let sidebarPinned = $state(savedSidebarPinned())
+  let sidebarPeek = $state(false)
+  const sidebarOpen = $derived(sidebarPinned || sidebarPeek)
+  let peekTimer: ReturnType<typeof setTimeout> | undefined
+  const PEEK_GRACE_MS = 200
+  // A panel opened from the sidebar (Settings, Scope and conventions, …) covers it, which counts
+  // as the pointer leaving. The sidebar stays behind the panel instead, and once the panel is
+  // closed the countdown starts with the pointer's next move, unless that move is over the sidebar.
+  const panelOpen = () => !!document.querySelector('[aria-modal="true"]')
+  let awaitMove: ((e: PointerEvent) => void) | undefined
+  function stopAwaitingMove() {
+    if (awaitMove) window.removeEventListener('pointermove', awaitMove)
+    awaitMove = undefined
+  }
+  function hideAfterNextMove() {
+    stopAwaitingMove()
+    awaitMove = (e: PointerEvent) => {
+      if (panelOpen()) return
+      stopAwaitingMove()
+      if (!(e.target as Element | null)?.closest?.('#topics-sidebar, .sidebar-toggle, .sidebar-popup')) hoverSidebar(false)
+    }
+    window.addEventListener('pointermove', awaitMove)
+  }
+  function hoverSidebar(inside: boolean) {
+    clearTimeout(peekTimer)
+    if (inside) {
+      stopAwaitingMove()
+      sidebarPeek = true
+      return
+    }
+    if (panelOpen()) return hideAfterNextMove()
+    peekTimer = setTimeout(() => {
+      // Not while a name is being typed in it: the box would lose what was typed.
+      if (document.querySelector('#topics-sidebar input:focus')) return
+      if (panelOpen()) return hideAfterNextMove()
+      sidebarPeek = false
+    }, PEEK_GRACE_MS)
+  }
+  function hideSidebarPeek() {
+    clearTimeout(peekTimer)
+    stopAwaitingMove()
+    sidebarPeek = false
+  }
+  function togglePin() {
+    sidebarPinned = !sidebarPinned
+    // Unpinned with the pointer still on the button: it goes on peeking until the pointer leaves.
+    sidebarPeek = !sidebarPinned
+    try {
+      localStorage.setItem(PINNED_KEY, sidebarPinned ? '1' : '0')
+    } catch {
+      // Not remembered, then.
+    }
+  }
+  $effect(() => () => {
+    clearTimeout(peekTimer)
+    stopAwaitingMove()
+  })
   let settingsOpen = $state(false)
-  // Whether the PDF's zoom follows the chat opening and closing. Set in Settings.
-  let zoomFollowsChat = $state(savedZoomFollowsChat())
+  // Whether the PDF's zoom follows the chat opening and closing: a setting, saved with the
+  // workspace (see settings.svelte.ts).
+  const zoomFollowsChat = $derived(settings.zoomFollowsChat)
   // The topic whose Scope and conventions are being edited, if any.
   let profileTopicId = $state<string>()
   const profileTopic = $derived(workspace.topics.find((t) => t.id === profileTopicId))
@@ -134,6 +208,17 @@
   function setChatOpen(open: boolean, topicId = workspace.activeTopicId) {
     if (topicId) chatOpenBy[topicId] = open
   }
+
+  // The same card as the sidebar's sources, below a hovered tab.
+  const tabCard = new CardHover()
+  function showTabCard(id: string, tab: HTMLElement) {
+    tabCard.show(id, () => {
+      const box = tab.getBoundingClientRect()
+      const width = 16 * parseFloat(getComputedStyle(document.documentElement).fontSize)
+      return { x: Math.max(8, Math.min(box.left, window.innerWidth - width - 8)), y: box.bottom + 6 }
+    })
+  }
+  $effect(() => () => tabCard.clear())
 
   /** A discussion picked (or started) in the sidebar: show it, ready to type. */
   function openChatFromSidebar() {
@@ -170,12 +255,25 @@
     return target.isContentEditable || !!target.closest('input, textarea, select, [contenteditable]')
   }
 
-  // Tabs stay mounted once opened, so switching back to one keeps its page,
-  // zoom and scroll position without re-rendering.
+  // The tabs used most recently stay mounted, so switching back to one keeps its scroll position
+  // without re-rendering. Each mounted tab holds its own PDF.js document, so only a few do; one
+  // that drops out reopens at its last page, and gives back its PDF's memory meanwhile.
+  const MAX_MOUNTED = 4
   let mounted = $state<string[]>([])
-  const panes: Record<string, DocPane> = {}
+  const panes: Record<string, DocPane> = $state({})
 
   let doc = $derived(workspace.activeDoc)
+
+  // An archived topic opened, or one brought back, follows its PDFs' indexing from then on.
+  $effect(() => {
+    if (!restored) return
+    for (const topic of workspace.topics) {
+      if (topic.archived && topic.id !== workspace.activeTopicId) continue
+      untrack(() => {
+        for (const id of topic.docIds) if (workspace.indexing[id]?.status === 'queued') void workspace.index(id)
+      })
+    }
+  })
 
   // The browser tab names the open topic.
   $effect(() => {
@@ -183,8 +281,14 @@
     document.title = name ? `${name} · Leqtern` : 'Leqtern'
   })
 
+  // The open tab goes last, as the most recently used; the least recently used beyond the limit go.
   $effect(() => {
-    if (doc && !mounted.includes(doc.id)) mounted.push(doc.id)
+    if (!doc) return
+    const id = doc.id
+    const current = untrack(() => mounted)
+    if (current.at(-1) === id) return
+    const order = [...current.filter((m) => m !== id), id]
+    mounted = order.slice(-MAX_MOUNTED)
   })
 
   // A tab brought back from the saved workspace fetches its PDF once it is shown.
@@ -196,6 +300,15 @@
   $effect(() => {
     const open = mounted.filter((id) => workspace.isTabOpen(id))
     if (open.length !== mounted.length) mounted = open
+  })
+
+  // A source that isn't mounted gives back its PDF's bytes when the backend has a copy to fetch
+  // again (see loadPdf); one still uploading keeps them.
+  $effect(() => {
+    const keep = new Set(mounted)
+    untrack(() => {
+      for (const id of Object.keys(workspace.docs)) if (!keep.has(id)) workspace.dropPdf(id)
+    })
   })
 
   // The row the open tab's controls are shown in, and the tabs that scroll next to it.
@@ -217,83 +330,121 @@
   })
 
   // A mouse wheel only scrolls up and down, so let it scroll the tabs sideways.
-  // Reordering tabs by dragging them. `dropAt` is the place in the row the tab would land, shown
-  // as a line (`dropX`, in the scrolled row's own pixels) between two tabs.
-  const TAB_TYPE = 'application/x-leqtern-tab'
+  // Reordering tabs by dragging them. The tab itself follows the pointer, and the tabs it passes
+  // slide aside to show where it will land. Dropping slides it into that place, then the order is
+  // saved; with the slides removed at the same moment, nothing on screen jumps.
+  const DRAG_START_PX = 4
+  const SETTLE_MS = 150
   let dragTab = $state<string>()
-  let dropAt = $state<number>()
-  let dropX = $state(0)
-  // While a tab is dragged, the PDF, the chat and the sidebar ignore the pointer, so the browser
-  // has nothing to auto-scroll when the drag nears the top or bottom of the window.
+  let dragDx = $state(0)
+  // Where the tab would land, counted among the other tabs.
+  let dragTo = $state(0)
+  let dragSettling = $state(false)
+  // While a tab is dragged, the PDF, the chat and the sidebar ignore the pointer.
   let tabDragging = $state(false)
+  // The row's layout when the drag started; transforms don't change offsetLeft.
+  let dragGeometry: { lefts: number[]; widths: number[]; from: number; step: number } | undefined
+  let suppressClick = false
 
-  // A small card to carry along, in place of the browser's picture of the tab's text. It is made
-  // outside the page's styles, so it is styled here, with the page's colours.
-  function dragCard(name: string): HTMLElement {
-    const card = document.createElement('div')
-    const icon = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none;color:var(--accent)"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5"/></svg>'
-    card.innerHTML = `${icon}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>`
-    card.lastElementChild!.textContent = name
-    card.style.cssText =
-      'position:fixed;top:-100px;left:-100px;display:flex;align-items:center;gap:0.5rem;max-width:14rem;' +
-      'padding:0.4rem 0.7rem;border:1px solid var(--border);border-radius:0.5rem;background:var(--surface);' +
-      'color:inherit;font:0.85rem system-ui,sans-serif;box-shadow:0 6px 18px rgb(0 0 0 / 0.22);pointer-events:none'
-    return card
+  function tabPointerDown(event: PointerEvent, id: string) {
+    if (event.button !== 0 || dragTab !== undefined || !tabsEl) return
+    if ((event.target as Element).closest('.close, button.index-status')) return
+    const startX = event.clientX
+    const row = tabsEl
+    let started = false
+    const move = (e: PointerEvent) => {
+      const dx = e.clientX - startX
+      if (!started) {
+        if (Math.abs(dx) < DRAG_START_PX) return
+        started = true
+        beginTabDrag(id, row)
+      }
+      if (!dragGeometry) return
+      const { lefts, widths, from } = dragGeometry
+      // Keep the tab inside the row.
+      const min = -lefts[from]
+      const max = lefts[lefts.length - 1] + widths[widths.length - 1] - (lefts[from] + widths[from])
+      dragDx = Math.max(min, Math.min(max, dx))
+      // A tab is passed once the dragged tab's leading edge crosses its middle, so the first and
+      // last places are reachable even though the tab can't leave the row.
+      const left = lefts[from] + dragDx
+      const right = left + widths[from]
+      dragTo = lefts.filter((l, i) => i !== from && (i < from ? left > l + widths[i] / 2 : right > l + widths[i] / 2)).length
+    }
+    const stop = (drop: boolean) => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', cancel)
+      window.removeEventListener('keydown', escape, true)
+      if (started) finishTabDrag(drop)
+    }
+    const up = () => stop(true)
+    const cancel = () => stop(false)
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      stop(false)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', cancel)
+    window.addEventListener('keydown', escape, true)
   }
 
-  function startTabDrag(event: DragEvent, id: string) {
+  function beginTabDrag(id: string, row: HTMLElement) {
+    tabCard.close()
+    const tabs = [...row.querySelectorAll<HTMLElement>('.tab')]
+    const from = (workspace.activeTopic?.openDocIds ?? []).indexOf(id)
+    if (from === -1 || tabs.length === 0) return
+    const lefts = tabs.map((t) => t.offsetLeft)
+    const widths = tabs.map((t) => t.offsetWidth)
+    const gap = parseFloat(getComputedStyle(row).columnGap) || 0
+    dragGeometry = { lefts, widths, from, step: widths[from] + gap }
     dragTab = id
-    const data = event.dataTransfer
-    if (!data) return
-    data.setData(TAB_TYPE, id)
-    data.effectAllowed = 'move'
-    const card = dragCard(workspace.docs[id]?.name ?? '')
-    document.body.appendChild(card)
-    data.setDragImage(card, 16, 16)
-    // The browser has taken its picture by the next turn.
+    dragDx = 0
+    dragTo = from
+    tabDragging = true
+    // The release would otherwise click the tab under the pointer.
+    suppressClick = true
+  }
+
+  function finishTabDrag(drop: boolean) {
+    const id = dragTab
+    const geometry = dragGeometry
+    if (id === undefined || !geometry) return endTabDrag()
+    const { lefts, widths, from } = geometry
+    const to = drop ? dragTo : from
+    // Slide into the place it lands in, then save the order.
+    const landing = to >= from ? lefts[to] + widths[to] - widths[from] : lefts[to]
+    dragTo = to
+    dragSettling = true
+    dragDx = landing - lefts[from]
     setTimeout(() => {
-      card.remove()
-      // Not at once: changing the page while the drag starts can cancel it.
-      if (dragTab === id) tabDragging = true
-    })
-  }
-
-  /** Where in the row a drag at this x lands, and the x of the line that shows it. */
-  function dragTabOver(event: DragEvent) {
-    if (dragTab === undefined || !tabsEl) return
-    event.preventDefault()
-    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-    const tabs = [...tabsEl.querySelectorAll<HTMLElement>('.tab')]
-    let at = tabs.findIndex((t) => {
-      const box = t.getBoundingClientRect()
-      return event.clientX < box.left + box.width / 2
-    })
-    if (at === -1) at = tabs.length
-    dropAt = at
-    const next = tabs[at]
-    const before = tabs[at - 1]
-    dropX = next && before ? (before.offsetLeft + before.offsetWidth + next.offsetLeft) / 2 : next ? next.offsetLeft - 1 : before ? before.offsetLeft + before.offsetWidth + 1 : 0
-  }
-
-  function dropTab(event: DragEvent) {
-    if (dragTab === undefined) return
-    event.preventDefault()
-    const from = (workspace.activeTopic?.openDocIds ?? []).indexOf(dragTab)
-    if (dropAt !== undefined && from !== -1) workspace.moveTab(dragTab, dropAt > from ? dropAt - 1 : dropAt)
-    endTabDrag()
+      if (to !== from) workspace.moveTab(id, to)
+      endTabDrag()
+    }, SETTLE_MS)
+    // A click, if any, comes straight after the release.
+    setTimeout(() => (suppressClick = false))
   }
 
   function endTabDrag() {
     dragTab = undefined
+    dragGeometry = undefined
+    dragDx = 0
+    dragSettling = false
     tabDragging = false
-    dropAt = undefined
   }
 
-  // The line shows only where dropping would change the order.
-  const dropLine = $derived.by(() => {
-    const from = dragTab === undefined ? -1 : (workspace.activeTopic?.openDocIds.indexOf(dragTab) ?? -1)
-    return dropAt !== undefined && from !== -1 && dropAt !== from && dropAt !== from + 1
-  })
+  /** How far a tab is moved: the dragged one with the pointer, the others aside to make room. */
+  function tabShift(index: number): string | undefined {
+    if (dragTab === undefined || !dragGeometry) return undefined
+    const { from, step } = dragGeometry
+    if (index === from) return `translateX(${dragDx}px)`
+    if (index > from && index <= dragTo) return `translateX(${-step}px)`
+    if (index < from && index >= dragTo) return `translateX(${step}px)`
+    return undefined
+  }
 
   function scrollTabs(event: WheelEvent) {
     if (event.deltaX !== 0 || event.ctrlKey || !tabsEl) return
@@ -431,10 +582,23 @@
   /** Show where a chat chip or citation points: its tab, page and spot. */
   async function reveal(target: Pick & { docId: string }) {
     if (!workspace.docs[target.docId]) return
-    workspace.selectDoc(target.docId)
+    workspace.openDoc(target.docId)
     await tick()
-    panes[target.docId]?.reveal(target)
+    const pane = panes[target.docId]
+    if (pane) pane.reveal(target)
+    // A tab not opened before has no pane until its PDF has been fetched: show the spot once it has one.
+    else pendingReveals[target.docId] = target
   }
+
+  const pendingReveals: Record<string, Pick> = $state({})
+  $effect(() => {
+    for (const [id, target] of Object.entries(pendingReveals)) {
+      const pane = panes[id]
+      if (!pane) continue
+      delete pendingReveals[id]
+      pane.reveal(target)
+    }
+  })
 
   /** The spot attached to a tab's topic, when it is in that tab's PDF. */
   function markerFor(docId: string): Pick | undefined {
@@ -446,7 +610,7 @@
   function indexLabel(docId: string): string | undefined {
     const state = workspace.indexing[docId]
     if (!state || state.status === 'ready') return undefined
-    if (state.status === 'error') return 'Not indexed'
+    if (state.status === 'error') return workspace.isUnsaved(docId) ? 'Not saved' : 'Not indexed'
     if (state.status === 'indexing' && state.pageCount) {
       return `Indexing ${Math.round((100 * state.pagesDone) / state.pageCount)}%`
     }
@@ -455,6 +619,9 @@
 
   function indexTitle(docId: string): string {
     const state = workspace.indexing[docId]
+    if (state?.status === 'error' && workspace.isUnsaved(docId)) {
+      return `Could not upload this PDF (${state.error ?? 'unknown error'}), so it won't be kept after a reload.`
+    }
     if (state?.status === 'error') {
       return `Could not index this PDF (${state.error ?? 'unknown error'}). You can still ask about the open page.`
     }
@@ -471,8 +638,8 @@
     const skipped = list.filter((f) => !isPdfFile(f)).map((f) => f.name)
     error = skipped.length ? `${skipped.join(', ')} ${skipped.length === 1 ? 'is' : 'are'} not a PDF.` : ''
     if (!pdfs.length) return
-    // Get the topics out of the way of the new PDFs, once.
-    sidebarOpen = false
+    // Get a peeking sidebar out of the way of the new PDFs.
+    hideSidebarPeek()
     // Read them all first, so a slow file can't reorder the tabs.
     const loaded = await Promise.all(pdfs.map(async (f) => [f.name, new Uint8Array(await f.arrayBuffer())] as const))
     const added = loaded.map(([name, data]) => workspace.addDoc(name, data))
@@ -617,19 +784,36 @@
   }}
   ondrop={onDrop}
   onpointerdown={(e) => {
-    // Pressing anywhere but the sidebar (the PDF, the tabs, the chat) folds the topics away.
-    // A pointer shortcut: the menu button does the same by keyboard.
+    // Pressing anywhere but the sidebar (the PDF, the tabs, the chat) ends a peek. Pinned, it stays.
     const target = e.target as Element
-    if (!target.closest('#topics-sidebar, .settings-dialog, .topic-profile-dialog, .flashcard-dialog, .flashcard-manager')) {
-      sidebarOpen = false
+    // Nor does a press while a panel is open, such as on its dimmed backdrop to close it.
+    if (!panelOpen() && !target.closest('#topics-sidebar, .sidebar-toggle, .sidebar-popup')) {
+      hideSidebarPeek()
     }
     // The outline closes too, unless the press is in it or on its button.
     if (!target.closest('#topics-sidebar, #doc-outline, .outline-toggle')) outlineOpen = false
   }}
 >
+  <!-- Stays in the top left corner whether the sidebar is shown or not; Leqtern slides in beside it. -->
+  <button
+    type="button"
+    class="icon-button sidebar-toggle"
+    class:pressed={sidebarPinned}
+    aria-label={sidebarPinned ? 'Hide topics' : 'Show topics'}
+    aria-expanded={sidebarPinned}
+    aria-controls="topics-sidebar"
+    title={sidebarPinned ? 'Hide sidebar' : 'Show sidebar'}
+    onclick={togglePin}
+    onpointerenter={() => hoverSidebar(true)}
+    onpointerleave={() => hoverSidebar(false)}
+  >
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M9 4v16" /></svg>
+  </button>
   <TopicsSidebar
     {workspace}
-    bind:open={sidebarOpen}
+    open={sidebarOpen}
+    pinned={sidebarPinned}
+    onhover={hoverSidebar}
     {chatOpen}
     onopenchat={openChatFromSidebar}
     onopensettings={() => (settingsOpen = true)}
@@ -637,7 +821,7 @@
     onopenprofile={(id) => (profileTopicId = id)}
     onopenflashcards={(id) => (deckTopicId = id)}
   />
-  {#if settingsOpen}<SettingsDialog {workspace} bind:zoomFollowsChat onclose={() => (settingsOpen = false)} />{/if}
+  {#if settingsOpen}<SettingsDialog {workspace} onclose={() => (settingsOpen = false)} />{/if}
   {#if profileTopic}<TopicProfileDialog topic={profileTopic} onclose={() => (profileTopicId = undefined)} />{/if}
   {#if making && workspace.topics.some((t) => t.id === making?.topicId)}
     {@const { topicId } = making}
@@ -658,7 +842,7 @@
     <FlashcardManager {workspace} topic={deckTopic} onclose={() => (deckTopicId = undefined)} onreveal={reveal} />
   {/if}
 
-  <div class="main">
+  <div class="main" class:beside-sidebar={sidebarPinned && zoomFollowsChat}>
     <input
       bind:this={fileInput}
       type="file"
@@ -685,7 +869,7 @@
 
     {#if workspace.activeTopic}
       <!-- One row: the tabs scroll sideways when there are many, the controls never shrink. -->
-      <div class="tabrow" class:chat-closed={!chatOpen}>
+      <div class="tabrow" class:chat-closed={!chatOpen} class:sidebar-pinned={sidebarPinned && !zoomFollowsChat}>
         <button
           type="button"
           class="icon-button outline-toggle"
@@ -706,27 +890,36 @@
           role="tablist"
           aria-label={`PDFs in ${workspace.activeTopic.name}`}
           bind:this={tabsEl}
-          onwheel={scrollTabs}
-          ondragover={dragTabOver}
-          ondrop={dropTab}
+          onwheel={(e) => {
+            tabCard.close()
+            scrollTabs(e)
+          }}
+          class:reordering={dragTab !== undefined}
+          onclickcapture={(e) => {
+            if (!suppressClick) return
+            e.preventDefault()
+            e.stopPropagation()
+          }}
         >
-          {#each workspace.activeTopic.openDocIds as id (id)}
-            {@const tab = workspace.docs[id]}
+          {#each workspace.activeTopic.openDocIds as id, index (id)}
             <div
               class="tab"
               class:active={id === doc?.id}
               class:dragged={id === dragTab}
+              class:settling={id === dragTab && dragSettling}
               role="presentation"
-              draggable="true"
-              ondragstart={(e) => startTabDrag(e, id)}
-              ondragend={endTabDrag}
+              style:transform={tabShift(index)}
+              onpointerdown={(e) => tabPointerDown(e, id)}
+              onpointerenter={(e) => {
+                if (dragTab === undefined) showTabCard(id, e.currentTarget)
+              }}
+              onpointerleave={() => tabCard.leave()}
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={id === doc?.id}
-                title={tab.name}
-                onclick={() => workspace.selectDoc(id)}>{tab.name}</button
+                onclick={() => workspace.selectDoc(id)}>{workspace.docName(id)}</button
               >
               {#if workspace.indexing[id]?.status === 'error'}
                 <button type="button" class="index-status failed" title={`${indexTitle(id)} Click to try again.`} onclick={() => workspace.retryIndex(id)}
@@ -735,22 +928,13 @@
               {:else if indexLabel(id)}
                 <span class="index-status" title={indexTitle(id)}>{indexLabel(id)}</span>
               {/if}
-              <button type="button" class="close" aria-label={`Close ${tab.name}`} onclick={() => workspace.closeDoc(id)}>
+              <button type="button" class="close" aria-label={`Close ${workspace.docName(id)}`} onclick={() => workspace.closeDoc(id)}>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
               </button>
             </div>
           {/each}
-          {#if dropLine}<div class="drop-line" style:left={`${dropX}px`} aria-hidden="true"></div>{/if}
         </div>
-        <button
-          type="button"
-          class="chrome-button add-tab"
-          aria-label={`Add a PDF to ${workspace.activeTopic.name}`}
-          title="Add a PDF"
-          onclick={() => fileInput.click()}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-        </button>
+        <AddSourceMenu {workspace} onupload={() => fileInput.click()} />
         <div class="controls-slot" bind:this={controlsEl}></div>
         <!-- Fixed in the window's top right corner. The chat panel opens over that corner and
              shows its close button in the same spot, so this fades out while the chat is open. -->
@@ -801,6 +985,11 @@
               onpagechange={(page) => {
                 workspace.pages[id] = page
               }}
+              startZoom={workspace.zooms[id]}
+              onzoomchange={(zoom) => {
+                if (zoom) workspace.zooms[id] = zoom
+                else delete workspace.zooms[id]
+              }}
               onreadingspot={(spot) => {
                 reading[id] = spot
               }}
@@ -810,6 +999,7 @@
               reserve={chatOpen || zoomFollowsChat ? 0 : chatReserve()}
               {chatOpen}
               followChat={zoomFollowsChat}
+              sidebarPinned={sidebarPinned && zoomFollowsChat}
               {tool}
               ontoolchange={setTool}
               onpick={(p) => onPick(id, p)}
@@ -873,6 +1063,8 @@
     onflashcards={flashcardsFromChat}
   />
 
+  <SourceCard {workspace} hover={tabCard} placement="below" />
+
   {#if menu}
     <ContextMenu x={menu.x} y={menu.y} label="Study this" items={menuItems(menu)} onclose={() => (menu = undefined)} />
   {/if}
@@ -895,13 +1087,32 @@
     color: #82071e;
   }
 
-  /* The sidebar floats over this, so it only makes room for its collapsed strip. */
   .main {
     display: flex;
     flex-direction: column;
     flex: 1;
     min-width: 0;
-    margin-left: var(--sidebar-strip);
+    transition: margin-left 0.2s ease;
+  }
+  /* Pinned with "Fit to chat": the sidebar takes its room like the chat, and the PDF fits beside it.
+     With "Fixed size" it lies over the PDF instead, and only the tab row makes way. */
+  .main.beside-sidebar {
+    margin-left: 18rem;
+  }
+
+  /* In the top left corner, over the sidebar, where the tab row leaves room for it. */
+  .sidebar-toggle {
+    position: absolute;
+    top: 0.25rem;
+    left: 0.625rem;
+    z-index: 31;
+  }
+  .sidebar-toggle svg {
+    width: 1.1rem;
+    height: 1.1rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
   }
 
   /* The chrome around the PDF shares the sidebar's and the chat's background, shapes and hover shade. */
@@ -912,14 +1123,30 @@
     padding: 0.25rem 0.5rem;
     border-bottom: 1px solid var(--border);
     background: var(--sidebar-bg);
-    transition: padding-right 0.2s ease;
+    /* Above the tabs' hover card, which slides out from under it. */
+    position: relative;
+    z-index: 26;
+    /* Room on the left for the sidebar button in the corner. */
+    padding-left: 2.75rem;
+    transition:
+      padding-right 0.2s ease,
+      padding-left 0.2s ease;
+  }
+  /* The sidebar lies over the PDF but not over the tab row, which moves along beside it. */
+  .tabrow.sidebar-pinned {
+    padding-left: calc(18rem + 0.5rem);
+  }
+  /* Pinned beside the PDF, the sidebar holds the button, so the tab row needs no room for it. */
+  .beside-sidebar .tabrow {
+    padding-left: 0.5rem;
   }
   /* Room for the chat icon in the corner. With the chat open, the panel takes that corner. */
   .tabrow.chat-closed {
     padding-right: calc(0.5rem + 1.75rem + 0.25rem);
   }
   @media (prefers-reduced-motion: reduce) {
-    .tabrow {
+    .tabrow,
+    .main {
       transition: none;
     }
   }
@@ -952,19 +1179,33 @@
     color: var(--muted);
     font-size: 0.9rem;
   }
-  .tab.dragged {
-    opacity: 0.45;
+  /* While a tab is dragged, the others slide aside; the dragged one follows the pointer, lifted. */
+  .tabs.reordering {
+    user-select: none;
+    cursor: grabbing;
   }
-  /* Where the dragged tab will land: a line between two tabs. */
-  .drop-line {
-    position: absolute;
-    top: 0.125rem;
-    bottom: 0.125rem;
-    width: 2px;
-    margin-left: -1px;
-    border-radius: 1px;
-    background: var(--accent);
-    pointer-events: none;
+  .tabs.reordering .tab {
+    transition: transform 150ms ease;
+  }
+  .tabs.reordering .tab.dragged {
+    position: relative;
+    z-index: 1;
+    background: var(--surface);
+    color: inherit;
+    box-shadow: 0 4px 12px rgb(0 0 0 / 0.18);
+    transition: none;
+  }
+  .tabs.reordering .tab.dragged.settling {
+    transition: transform 150ms ease;
+  }
+  .tabs.reordering .tab [role='tab'] {
+    cursor: grabbing;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tabs.reordering .tab,
+    .tabs.reordering .tab.dragged.settling {
+      transition: none;
+    }
   }
   .tab:hover,
   .tab.active {
@@ -1045,19 +1286,14 @@
     margin-left: 0.5rem;
   }
 
-  .add-tab {
-    flex-shrink: 0;
-    color: var(--muted);
-  }
-  .add-tab:hover {
-    color: inherit;
-  }
-
-  .outline-toggle {
+  .outline-toggle,
+  .sidebar-toggle {
     color: var(--muted);
   }
   .outline-toggle:hover,
-  .outline-toggle.pressed {
+  .outline-toggle.pressed,
+  .sidebar-toggle:hover,
+  .sidebar-toggle.pressed {
     color: inherit;
   }
   .outline-toggle.pressed {
