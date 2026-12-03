@@ -4,32 +4,24 @@
 </script>
 
 <script lang="ts">
-  import { saveZoomFollowsChat } from './chatZoom'
   import { quizMask, quizTyped, setHideQuizChoices, setTypedQuizShare } from './quizMask.svelte'
-  import { applyTheme, savedTheme, THEMES, type Theme } from './theme'
+  import { setTheme, settings, setZoomFollowsChat } from './settings.svelte'
+  import { THEMES } from './theme'
   import { confirmDeleteTopic } from './deleteTopic'
   import type { Workspace } from './workspace.svelte'
 
   type Props = {
     workspace: Workspace
-    /** Whether the PDF's zoom follows the chat opening and closing. */
-    zoomFollowsChat: boolean
     onclose: () => void
   }
 
-  let { workspace, zoomFollowsChat = $bindable(), onclose }: Props = $props()
+  let { workspace, onclose }: Props = $props()
 
-  let theme = $state<Theme>(savedTheme())
-
-  function pick(next: Theme) {
-    theme = next
-    applyTheme(next)
-  }
-
-  function pickZoom(follow: boolean) {
-    zoomFollowsChat = follow
-    saveZoomFollowsChat(follow)
-  }
+  // Settings are saved with the workspace (see settings.svelte.ts), so they follow the reader.
+  const theme = $derived(settings.theme)
+  const zoomFollowsChat = $derived(settings.zoomFollowsChat)
+  const pick = setTheme
+  const pickZoom = setZoomFollowsChat
 
   const CATEGORIES = [
     { id: 'appearance', name: 'Appearance' },

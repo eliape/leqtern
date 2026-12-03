@@ -683,14 +683,6 @@
     background: var(--hover);
   }
 
-  h2 {
-    font-size: 0.85rem;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--muted);
-    margin: 0.25rem 0.5rem 0.25rem;
-  }
-
   .hint {
     white-space: normal;
     margin: 0 0.5rem;

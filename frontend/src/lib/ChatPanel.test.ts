@@ -5,6 +5,7 @@ import ChatPanel from './ChatPanel.svelte'
 import type { PageContext } from './context'
 import { setHideQuizChoices } from './quizMask.svelte'
 import { chatOf, Workspace } from './workspace.svelte'
+import { setModel } from './settings.svelte'
 
 function setup() {
   const workspace = new Workspace()
@@ -175,7 +176,7 @@ describe('ChatPanel', () => {
   })
 
   it('picks the answering model from a menu below the question box and remembers it', async () => {
-    localStorage.removeItem('doc-digest.model')
+    setModel('claude-opus-5-5')
     const { workspace, panel } = setup()
     const picker = panel.getByRole('button', { name: 'Model: Opus 5.5' })
     expect(workspace.answerModel).toBe('claude-opus-5-5')
@@ -191,7 +192,7 @@ describe('ChatPanel', () => {
     expect(items.every((i) => !i.querySelector('svg'))).toBe(true)
     await fireEvent.click(items[1])
     expect(workspace.answerModel).toBe('claude-sonnet-5-5')
-    expect(localStorage.getItem('doc-digest.model')).toBe('claude-sonnet-5-5')
+    expect(localStorage.getItem('leqtern.model')).toBe('claude-sonnet-5-5')
     expect(panel.getByRole('button', { name: 'Model: Sonnet 5.5' })).toBeInTheDocument()
     // The cursor goes back to the question box, so Enter sends instead of reopening the menu,
     // even when the pick leaves the model as it was.

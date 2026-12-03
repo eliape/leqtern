@@ -1794,3 +1794,32 @@ describe('Workspace flashcards', () => {
     expect(forgotten).toEqual([topic.id])
   })
 })
+
+describe('Settings in the saved workspace', () => {
+  it('saves the settings with the workspace and brings them back in another browser', async () => {
+    const { settings, setModel, setTheme } = await import('./settings.svelte')
+    const { quizMask, setHideQuizChoices } = await import('./quizMask.svelte')
+    setModel('claude-sonnet-5-5')
+    setTheme('dark')
+    setHideQuizChoices(false)
+    const ws = new Workspace()
+    ws.setIndexTitles(false)
+    const saved = JSON.parse(JSON.stringify(ws.snapshot()))
+    expect(saved.settings).toMatchObject({ model: 'claude-sonnet-5-5', theme: 'dark', hideQuizChoices: false, sourceNames: 'file' })
+
+    // Another browser, with its own picks, takes the saved ones.
+    setModel('claude-opus-5-5')
+    setTheme('light')
+    setHideQuizChoices(true)
+    const other = new Workspace()
+    other.setIndexTitles(true)
+    other.restore({ ...saved, settings: { ...saved.settings, effort: 'nonsense' } })
+    expect(settings.model).toBe('claude-sonnet-5-5')
+    expect(settings.theme).toBe('dark')
+    expect(settings.effort).not.toBe('nonsense')
+    expect(quizMask.hideChoices).toBe(false)
+    expect(other.indexTitles).toBe(false)
+    setTheme('system')
+    setHideQuizChoices(true)
+  })
+})

@@ -15,7 +15,7 @@
   import { isPdfFile } from './lib/pages'
   import { savedTool, saveTool, type Tool } from './lib/tools'
   import SettingsDialog from './lib/SettingsDialog.svelte'
-  import { savedZoomFollowsChat } from './lib/chatZoom'
+  import { settings } from './lib/settings.svelte'
   import TopicProfileDialog from './lib/TopicProfileDialog.svelte'
   import TopicsSidebar from './lib/TopicsSidebar.svelte'
   import AddSourceMenu from './lib/AddSourceMenu.svelte'
@@ -42,7 +42,9 @@
       const saved = await fetchSavedWorkspace()
       revision = typeof saved.revision === 'number' ? saved.revision : 0
       const docIds = workspace.restore(saved)
-      for (const id of docIds) workspace.index(id)
+      // Archived topics' PDFs are left alone (asking about one resumes its indexing) until the
+      // topic is opened or brought back.
+      for (const id of docIds) if (!workspace.topicOf(id)?.archived) workspace.index(id)
       restored = true
     } catch {
       error = 'Could not load your saved topics. Is the backend running? Reload to try again.'
@@ -188,8 +190,9 @@
     stopAwaitingMove()
   })
   let settingsOpen = $state(false)
-  // Whether the PDF's zoom follows the chat opening and closing. Set in Settings.
-  let zoomFollowsChat = $state(savedZoomFollowsChat())
+  // Whether the PDF's zoom follows the chat opening and closing: a setting, saved with the
+  // workspace (see settings.svelte.ts).
+  const zoomFollowsChat = $derived(settings.zoomFollowsChat)
   // The topic whose Scope and conventions are being edited, if any.
   let profileTopicId = $state<string>()
   const profileTopic = $derived(workspace.topics.find((t) => t.id === profileTopicId))
@@ -260,6 +263,17 @@
   const panes: Record<string, DocPane> = $state({})
 
   let doc = $derived(workspace.activeDoc)
+
+  // An archived topic opened, or one brought back, follows its PDFs' indexing from then on.
+  $effect(() => {
+    if (!restored) return
+    for (const topic of workspace.topics) {
+      if (topic.archived && topic.id !== workspace.activeTopicId) continue
+      untrack(() => {
+        for (const id of topic.docIds) if (workspace.indexing[id]?.status === 'queued') void workspace.index(id)
+      })
+    }
+  })
 
   // The browser tab names the open topic.
   $effect(() => {
@@ -794,7 +808,7 @@
     onopenprofile={(id) => (profileTopicId = id)}
     onopenflashcards={(id) => (deckTopicId = id)}
   />
-  {#if settingsOpen}<SettingsDialog {workspace} bind:zoomFollowsChat onclose={() => (settingsOpen = false)} />{/if}
+  {#if settingsOpen}<SettingsDialog {workspace} onclose={() => (settingsOpen = false)} />{/if}
   {#if profileTopic}<TopicProfileDialog topic={profileTopic} onclose={() => (profileTopicId = undefined)} />{/if}
   {#if making && workspace.topics.some((t) => t.id === making?.topicId)}
     {@const { topicId } = making}

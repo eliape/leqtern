@@ -1,5 +1,6 @@
 import { firstOpen, isAnswered, isTyped, rightCount, typedText, ungraded } from './quiz'
-import { DEFAULT_TYPED_SHARE, quizTyped } from './quizMask.svelte'
+import { DEFAULT_TYPED_SHARE, quizMask, quizTyped, setHideQuizChoices, setTypedQuizShare } from './quizMask.svelte'
+import { applySettings, type SavedSettings, settings } from './settings.svelte'
 import {
   type AnswerStream,
   type AskRequest,
@@ -227,6 +228,8 @@ export type SavedWorkspace = {
   instructions?: string
   /** What the reader wrote about themselves in Settings: background, education, what they have studied. */
   about?: string
+  /** The rest of Settings, and the model and effort picked in the chat (see settings.svelte.ts). */
+  settings?: SavedSettings
 }
 
 let nextId = 0
@@ -381,6 +384,20 @@ export class Workspace {
   renameDoc(id: string, name: string) {
     const doc = this.docs[id]
     if (doc && name.trim()) this.docs = { ...this.docs, [id]: { ...doc, name: name.trim(), renamed: true } }
+  }
+
+  /** Bring back the settings saved with the workspace; values this version doesn't know are left as they are. */
+  private restoreSettings(saved: SavedSettings) {
+    applySettings(saved)
+    if (typeof saved.hideQuizChoices === 'boolean' && saved.hideQuizChoices !== quizMask.hideChoices) {
+      setHideQuizChoices(saved.hideQuizChoices)
+    }
+    const share = saved.typedQuizShare
+    if (typeof share === 'number' && share >= 0 && share <= 1 && share !== quizTyped.share) setTypedQuizShare(share)
+    if (saved.sourceNames === 'index' || saved.sourceNames === 'file') {
+      const on = saved.sourceNames === 'index'
+      if (on !== this.indexTitles) this.setIndexTitles(on)
+    }
   }
 
   /** Put a topic away in the Archive. If it was open, the next topic that is not archived is. */
@@ -1199,6 +1216,15 @@ export class Workspace {
       activeTopicId: this.activeTopicId,
       ...(this.instructions.trim() && { instructions: this.instructions }),
       ...(this.about.trim() && { about: this.about }),
+      settings: {
+        theme: settings.theme,
+        model: settings.model,
+        effort: settings.effort,
+        zoomFollowsChat: settings.zoomFollowsChat,
+        hideQuizChoices: quizMask.hideChoices,
+        typedQuizShare: quizTyped.share,
+        sourceNames: this.indexTitles ? 'index' : 'file',
+      },
       topics: this.topics.map((topic) => {
         const docs = topic.docIds.flatMap((id): SavedDoc[] => {
           const serverId = this.indexing[id]?.serverId
@@ -1271,6 +1297,7 @@ export class Workspace {
     // Unless they were already changed while it loaded.
     if (!this.instructions && typeof saved.instructions === 'string') this.instructions = saved.instructions
     if (!this.about && typeof saved.about === 'string') this.about = saved.about
+    if (saved.settings && typeof saved.settings === 'object') this.restoreSettings(saved.settings)
     // Discussions saved before they had titles get one now, once.
     for (const topic of this.topics.slice(0, restored.length)) {
       for (const chat of topic.chats) if (!chat.title && chat.messages.length) void this.nameChat(topic, chat)
