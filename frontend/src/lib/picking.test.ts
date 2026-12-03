@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boxOnPage, isBlank, isClick, isOnSelection, pointOnPage } from './picking'
+import { boxOnPage, isBlank, isClick, isOnSelection, pickAtPoint, pointOnPage } from './picking'
 
 const page = { left: 100, top: 50, width: 400, height: 600 }
 
@@ -42,5 +42,31 @@ describe('picking', () => {
     expect(isBlank(new Uint8ClampedArray([255, 255, 255, 255, 20, 20, 20, 255]))).toBe(false)
     // Transparent pixels (nothing drawn yet) count as blank.
     expect(isBlank(new Uint8ClampedArray([0, 0, 0, 0]))).toBe(true)
+  })
+
+  it('picks a blank spot on the page for a right-click, though not for a click', () => {
+    // A rendered page 3 whose canvas is white all over.
+    const pageEl = document.createElement('div')
+    pageEl.className = 'page'
+    pageEl.dataset.pageNumber = '3'
+    const wrapper = document.createElement('div')
+    wrapper.className = 'canvasWrapper'
+    const canvas = document.createElement('canvas')
+    canvas.width = 400
+    canvas.height = 600
+    const white = new Uint8ClampedArray(4 * 400 * 600).fill(255)
+    canvas.getContext = (() => ({ getImageData: () => ({ data: white }) })) as never
+    const rect = () => ({ ...page, right: 500, bottom: 650, x: 100, y: 50, toJSON: () => ({}) })
+    wrapper.getBoundingClientRect = rect
+    canvas.getBoundingClientRect = rect
+    wrapper.append(canvas)
+    pageEl.append(wrapper)
+
+    expect(pickAtPoint(canvas, 300, 350)).toBeUndefined()
+    expect(pickAtPoint(canvas, 300, 350, { anywhere: true })).toEqual({ page: 3, point: { x: 0.5, y: 0.5 } })
+    // On the page's border, just outside the drawn area, it takes the nearest edge.
+    expect(pickAtPoint(pageEl, 95, 350, { anywhere: true })).toEqual({ page: 3, point: { x: 0, y: 0.5 } })
+    // Off the pages (the gray between them), nothing is picked.
+    expect(pickAtPoint(document.createElement('div'), 300, 350, { anywhere: true })).toBeUndefined()
   })
 })
