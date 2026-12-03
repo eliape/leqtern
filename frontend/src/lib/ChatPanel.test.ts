@@ -440,6 +440,18 @@ describe('ChatPanel', () => {
     expect(workspace.docs[notes]).toBeDefined()
   })
 
+  it("names a source a step read by its title, with a book icon to its pages", async () => {
+    const { workspace, topic, onreveal, panel } = setup()
+    const notes = topic.docIds[0]
+    workspace.indexing[notes] = { status: 'ready', title: 'Lecture 4: Circuits' } as never
+    chatOf(topic).messages.push({ id: 'q', role: 'user', text: 'Where?' })
+    chatOf(topic).messages.push({ id: 'a', role: 'assistant', text: 'Here.', status: 'done', steps: ['Read notes.pdf, pp. 5–6'] })
+    const steps = await panel.findByRole('list', { name: 'Looked up' })
+    expect(steps.textContent).toContain('Read Lecture 4: Circuits')
+    await fireEvent.click(within(steps).getByRole('button', { name: 'notes.pdf, pp. 5–6' }))
+    expect(onreveal).toHaveBeenLastCalledWith({ docId: notes, page: 5 })
+  })
+
   it('follows a streaming answer only while the reader is at the bottom', async () => {
     const { topic, panel } = setup()
     chatOf(topic).messages.push({ id: 'q', role: 'user', text: 'Why?' }, { id: 'a', role: 'assistant', text: 'Because', status: 'streaming' })

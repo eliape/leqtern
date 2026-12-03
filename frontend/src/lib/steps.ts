@@ -1,3 +1,5 @@
+import type { Cite } from './markdown'
+
 /**
  * Steps the backend names while they run ("Writing a quiz"), with the words to show once
  * they are done. Lookups arrive already done ("Searched for …") and are shown as they are.
@@ -17,4 +19,31 @@ export function stepLabel(text: string, running: boolean): string {
   const past = PAST[text]
   if (!past) return text
   return running ? `${text}…` : past
+}
+
+/** A lookup step about one source, so it can show the source's display name (and pages read). */
+export type SourceStep = { verb: string; doc: string; cites?: Cite[] }
+
+/**
+ * "Read book.pdf, pp. 3–5" or "Looked at the outline of book.pdf", for a PDF of the topic
+ * (`names`, longest first wins). Pages listed with commas become runs: "pp. 3, 4, 9" is 3–4 and 9.
+ */
+export function sourceStep(text: string, names: string[]): SourceStep | undefined {
+  const outline = /^Looked at the outline of (.+)$/.exec(text)
+  if (outline && names.includes(outline[1])) return { verb: 'Looked at the outline of', doc: outline[1] }
+  const read = /^Read (.+), pp?\. ([\d–, ]+)$/.exec(text)
+  if (!read || !names.includes(read[1])) return undefined
+  const pages: number[] = []
+  for (const part of read[2].split(',')) {
+    const [from, to = from] = part.split('–').map((n) => Number(n.trim()))
+    if (!from || !to) return undefined
+    for (let n = from; n <= to && pages.length < 500; n++) pages.push(n)
+  }
+  const cites: Cite[] = []
+  for (const page of pages) {
+    const last = cites.at(-1)
+    if (last && (last.end ?? last.page) === page - 1) last.end = page
+    else cites.push({ doc: read[1], page })
+  }
+  return { verb: 'Read', doc: read[1], cites }
 }

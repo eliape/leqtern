@@ -188,7 +188,7 @@ export function linkCitations(root: HTMLElement, docs: CitableDocs) {
 /** One cited place: a PDF by name, its first page and, for a range, its last. */
 export type Cite = { doc: string; page: number; end?: number }
 
-const BOOK_ICON =
+export const BOOK_ICON =
   '<svg class="cite-book" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5C6.6 2.6 4.6 2.3 2.5 2.5v9.5c2.1-.2 4.1.1 5.5 1 1.4-.9 3.4-1.2 5.5-1V2.5c-2.1-.2-4.1.1-5.5 1zM8 3.5v9.5"/></svg>'
 
 /**
