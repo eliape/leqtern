@@ -150,7 +150,7 @@
   let allDiscussionsFrom = $state<string>()
   let allSourcesFrom = $state<string>()
 
-  // The funnel on the Sources header opens a card beside the sidebar: which types to show, and the order.
+  // The filter icon on the Sources header opens a card beside the sidebar: which types to show, and the order.
   let filter = $state<{ topicId: string; x: number; y: number; keyboard: boolean }>()
   let filterButton: HTMLElement | undefined
   function toggleFilter(event: MouseEvent, topicId: string) {
@@ -476,18 +476,17 @@
                   Sources
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
                 </button>
-                <!-- Shows on hover, and stays while its card is open or some types are hidden. -->
+                <!-- Shows on hover, and stays while its card is open. Looks the same whatever is filtered. -->
                 <button
                   type="button"
                   class="source-filter-button"
                   class:pressed={filter?.topicId === topic.id}
-                  class:filtered
                   aria-label="Filter sources"
                   aria-haspopup="menu"
                   aria-expanded={filter?.topicId === topic.id}
                   onclick={(e) => toggleFilter(e, topic.id)}
                 >
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7.5V19l-4-2v-4.5z" /></svg>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4" /></svg>
                 </button>
               </h3>
               {#if sourcesOpen}
@@ -961,7 +960,7 @@
   li.discussions:hover {
     background: none;
   }
-  /* The Sources header: its label on the left, the funnel at the right end, level with the rows' dots. */
+  /* The Sources header: its label on the left, the filter icon at the right end, level with the rows' dots. */
   li.sources h3 {
     display: flex;
     align-items: center;
@@ -986,20 +985,16 @@
     fill: none;
     stroke: currentColor;
     stroke-width: 1.8;
-    stroke-linejoin: round;
+    stroke-linecap: round;
   }
   li.sources h3:hover .source-filter-button,
   .source-filter-button:focus-visible,
-  .source-filter-button.pressed,
-  .source-filter-button.filtered {
+  .source-filter-button.pressed {
     opacity: 1;
   }
   .source-filter-button:hover,
   .source-filter-button.pressed {
     background: var(--hover);
-  }
-  .source-filter-button.filtered svg {
-    fill: currentColor;
   }
   .filter-card {
     position: fixed;
