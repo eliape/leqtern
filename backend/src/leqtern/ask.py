@@ -232,10 +232,22 @@ class Context(BaseModel):
     page_texts: list[PageText] = []
 
 
+class PastedImage(BaseModel):
+    """An image the reader pasted into the chat box."""
+
+    media_type: Literal["image/jpeg", "image/png"] = "image/jpeg"
+    data: str | None = Field(
+        default=None, description="Base64 image; only the newest question sends it"
+    )
+
+
 class Turn(BaseModel):
     role: Literal["user", "assistant"]
     text: str
     context: Context | None = None
+    images: list[PastedImage] = Field(
+        default=[], description="Images the reader pasted", max_length=5
+    )
     mode: Literal["socratic", "quiz"] | None = Field(
         default=None,
         description="Set on the reader's turns in Socratic mode, and on their quiz requests",
@@ -296,11 +308,29 @@ def describe(context: Context, alias: str | None = None) -> str:
     return f"They are reading {where}."
 
 
-def image_block(data: str) -> dict[str, Any]:
+def image_block(data: str, media_type: str = "image/jpeg") -> dict[str, Any]:
     return {
         "type": "image",
-        "source": {"type": "base64", "media_type": "image/jpeg", "data": data},
+        "source": {"type": "base64", "media_type": media_type, "data": data},
     }
+
+
+def pasted_blocks(turn: Turn, newest: bool) -> list[dict[str, Any]]:
+    """
+    Images the reader pasted with a question. Only the newest question carries them, like page
+    images; earlier ones keep a line saying they were there.
+    """
+    if not turn.images:
+        return []
+    count = len(turn.images)
+    some = "an image" if count == 1 else f"{count} images"
+    sent = [i for i in turn.images if i.data] if newest else []
+    if not sent:
+        return [text_block(f"(They pasted {some} with this question; it is no longer shown.)")]
+    return [
+        text_block(f"They pasted {some} with this question:"),
+        *(image_block(i.data, i.media_type) for i in sent if i.data),
+    ]
 
 
 def text_block(text: str) -> dict[str, Any]:
@@ -357,7 +387,9 @@ def question_text(turn: Turn, starts_session: bool = False, ends_session: bool =
         if starts_session and turn.context:
             return f"[Socratic] {SOCRATIC_START} Focus on: {text}"
         return f"[Socratic] {text}"
-    question = f"Question: {turn.text}" if turn.context else turn.text
+    if not text and turn.images:
+        text = "(No words: they only pasted the image above.)"
+    question = f"Question: {text}" if turn.context else text
     return f"{SOCRATIC_END}\n{question}" if ends_session else question
 
 
@@ -399,6 +431,7 @@ def build_messages(
                     # Nothing attached: most such questions follow up on the chat, so the
                     # page would only distract. The model reads it when the question needs it.
                     content.append(text_block(PAGE_NOT_SHOWN.format(alias=alias)))
+        content.extend(pasted_blocks(turn, newest=i == last))
         ends_session = in_session and turn.mode is None
         if turn.open:
             content.append(text_block(open_text(turn.open)))
@@ -591,6 +624,8 @@ def question_details(request: AskRequest) -> dict[str, Any]:
         attached = "selection"
     elif context and context.point:
         attached = "spot"
+    elif newest and newest.images:
+        attached = "pasted"
     else:
         attached = "none"
     return {

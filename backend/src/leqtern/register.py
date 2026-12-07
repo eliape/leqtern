@@ -510,7 +510,8 @@ def user_line(turn: Turn) -> str:
     if turn.mode == "socratic":
         said = text or "(guide me with questions)"
         return f"Student (being guided by questions): {where}{said}"
-    return f"Student: {where}{text}"
+    pasted = " (with a pasted image)" if turn.images else ""
+    return f"Student: {where}{text}{pasted}"
 
 
 def transcript(turns: list[Turn]) -> str:

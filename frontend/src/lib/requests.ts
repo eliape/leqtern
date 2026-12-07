@@ -154,6 +154,7 @@ function requestTurn(m: ChatMessage, withImages: boolean, serverId: (docId: stri
     role: m.role,
     text: m.status === 'error' ? '' : m.quote ? withQuote(m.quote, m.text) : m.text,
     context: m.context && contextForRequest(m.context, withImages, serverId(m.context.docId)),
+    ...(m.images?.length && { images: m.images.map((i) => ({ media_type: i.mediaType, ...(withImages && i.data && { data: i.data }) })) }),
     ...(m.role === 'user' && m.mode && { mode: m.mode }),
     ...(m.quiz && { quiz: quizRecord(m.quiz) }),
     ...(m.hints && { hints: { items: m.hints.items, revealed: m.hints.revealed } }),

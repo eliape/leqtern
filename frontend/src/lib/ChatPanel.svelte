@@ -16,6 +16,8 @@
   import QuizCard from './QuizCard.svelte'
   import HintDeck from './HintDeck.svelte'
   import { streamFade } from './streamFade'
+  import { imageFiles, MAX_PASTED, readPastedImage } from './pasted'
+  import { newId } from './saving'
   import { ongoing, sourceStep, stepLabel } from './steps'
   import { type Chat, type ChatMessage, chatOf, chatTitle, type Topic, type Workspace } from './workspace.svelte'
 
@@ -350,6 +352,31 @@
     if (topic && workspace.retry(topic.id, answerId)) send()
   }
 
+  /** Add pasted or dropped images to the next question; text in the same paste goes in as usual. */
+  async function attachImages(files: File[]) {
+    if (!topic || !files.length) return
+    const topicId = topic.id
+    const room = MAX_PASTED - (topic.images?.length ?? 0)
+    const read = await Promise.all(files.slice(0, Math.max(0, room)).map((f) => readPastedImage(f, newId()).catch(() => undefined)))
+    workspace.addImages(topicId, read.filter((i) => !!i))
+  }
+
+  function onComposerPaste(event: ClipboardEvent) {
+    const files = imageFiles(event.clipboardData)
+    if (!files.length) return
+    // Copying an image from a web page also brings its address or alt text as text; the image is what was meant.
+    event.preventDefault()
+    void attachImages(files)
+  }
+
+  function onComposerDrop(event: DragEvent) {
+    const files = imageFiles(event.dataTransfer)
+    if (!files.length) return
+    event.preventDefault()
+    void attachImages(files)
+    composer?.focus()
+  }
+
   function onComposerKeydown(event: KeyboardEvent) {
     // Enter sends, Shift+Enter starts a new line, as in most chat apps.
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -441,6 +468,11 @@
               <span class="session-start">Socratic session</span>
             {/if}
             {#if message.quote}<blockquote class="quoted">{message.quote}</blockquote>{/if}
+            {#if message.images?.length}
+              <div class="pasted small">
+                {#each message.images as image (image.id)}<img src={image.thumbnail} alt="Pasted" />{/each}
+              </div>
+            {/if}
             {#if message.context && pointedAt(message.context)}
               <button
                 type="button"
@@ -604,7 +636,30 @@
         </p>
       {/if}
 
-      <form class="composer" class:socratic={chat.mode === 'socratic'} onsubmit={send}>
+      <form
+        class="composer"
+        class:socratic={chat.mode === 'socratic'}
+        onsubmit={send}
+        ondragover={(e) => {
+          if (e.dataTransfer?.types.includes('Files')) e.preventDefault()
+        }}
+        ondrop={onComposerDrop}
+      >
+        {#if topic.images?.length}
+          <div class="pasted" aria-label="Images attached to your question">
+            {#each topic.images as image (image.id)}
+              <div class="pasted-image">
+                <img src={image.thumbnail} alt="Pasted" />
+                <button
+                  type="button"
+                  class="remove"
+                  aria-label="Remove the image"
+                  onclick={() => workspace.removeImage(topic.id, image.id)}>×</button
+                >
+              </div>
+            {/each}
+          </div>
+        {/if}
         {#if topic.context}
           {@const context = topic.context}
           <div class="attached" aria-label="Attached to your question">
@@ -640,6 +695,7 @@
             placeholder={placeholder(topic, chat)}
             rows="1"
             onkeydown={onComposerKeydown}
+            onpaste={onComposerPaste}
           ></textarea>
           <div class="controls">
             {#if workspace.isAnswering(topic.id)}
@@ -1345,6 +1401,45 @@
   .chip.small img {
     width: 3rem;
     max-height: 2.25rem;
+  }
+
+  /* Pasted images: thumbnails in a row, each with its × in the corner while in the box. */
+  .pasted {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+  }
+  .pasted img {
+    display: block;
+    height: 3.5rem;
+    max-width: 7rem;
+    object-fit: cover;
+    border: 1px solid var(--border);
+    border-radius: 0.25rem;
+  }
+  .pasted.small {
+    justify-content: flex-end;
+    margin-bottom: 0.375rem;
+  }
+  .pasted.small img {
+    height: 4.5rem;
+    max-width: 9rem;
+  }
+  .pasted-image {
+    position: relative;
+  }
+  .pasted-image .remove {
+    position: absolute;
+    top: -0.4rem;
+    right: -0.4rem;
+    width: 1.1rem;
+    height: 1.1rem;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    background: var(--surface);
+    font-size: 0.8rem;
+    line-height: 1;
   }
 
   .attached {
