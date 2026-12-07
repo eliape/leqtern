@@ -261,7 +261,8 @@
       {#if cards.length}
         <ol class="previews">
           {#each cards as candidate, i (candidate.key)}
-            {@const label = sourceLabel(candidate.source)}
+            {@const sourceDoc = candidate.source?.doc_id && workspace.docOfServerId(topicId, candidate.source.doc_id)}
+            {@const label = sourceLabel(candidate.source, sourceDoc ? workspace.docName(sourceDoc) : undefined)}
             <li class="preview">
               <CardEditor bind:card={cards[i]} types={CARD_TYPES.map((t) => t.id)} />
               <div class="meta">

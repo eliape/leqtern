@@ -588,7 +588,7 @@ export class Workspace {
     } catch (error) {
       if (docId in this.docs) {
         const reason = error instanceof Error ? error.message : String(error)
-        this.pdfErrors[docId] = `Could not load ${doc.name} from the backend (${reason}).`
+        this.pdfErrors[docId] = `Could not load ${this.docName(docId)} from the backend (${reason}).`
       }
     } finally {
       this.fetching.delete(docId)

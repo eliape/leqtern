@@ -153,13 +153,13 @@ export function cardHtml(text: string, docs?: CitableDocs): string {
 }
 
 /** "book.pdf, p. 41" or "book.pdf, pp. 41–43", or undefined for a card from no page. */
-export function sourceLabel(source?: CardSource | null): string | undefined {
-  if (!source?.doc_name) return undefined
+export function sourceLabel(source?: CardSource | null, name = source?.doc_name): string | undefined {
+  if (!source?.doc_name || !name) return undefined
   const pages = [...new Set(source.pages)].sort((a, b) => a - b)
-  if (!pages.length) return source.doc_name
-  if (pages.length === 1) return `${source.doc_name}, p. ${pages[0]}`
+  if (!pages.length) return name
+  if (pages.length === 1) return `${name}, p. ${pages[0]}`
   const run = pages.at(-1)! - pages[0] === pages.length - 1
-  return `${source.doc_name}, pp. ${run ? `${pages[0]}–${pages.at(-1)}` : pages.join(', ')}`
+  return `${name}, pp. ${run ? `${pages[0]}–${pages.at(-1)}` : pages.join(', ')}`
 }
 
 /** The types a card in the deck can switch to: any before it is in Anki, then only within its Anki note type. */

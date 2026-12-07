@@ -143,4 +143,16 @@ describe('selectedMarkdown', () => {
     range.selectNodeContents(div.querySelector('.katex-html')!)
     expect(selectedMarkdown(range)).toBe('$x^2$')
   })
+
+  it('shows a citation with the title the reader knows the PDF by, keeping its file name for the link', () => {
+    const html = renderMarkdown('See book.pdf, p. 41 for more.', { names: ['book.pdf'], titles: { 'book.pdf': 'Linear Algebra' } })
+    const root = document.createElement('div')
+    root.innerHTML = html
+    const link = root.querySelector<HTMLAnchorElement>('a.citation')!
+    expect(link.textContent).toBe('Linear Algebra,\u00a0p.\u00a041')
+    expect(link.dataset.doc).toBe('book.pdf')
+    const icon = document.createElement('div')
+    icon.innerHTML = renderMarkdown('True (book.pdf, p. 41).', { names: ['book.pdf'], titles: { 'book.pdf': 'Linear Algebra' } })
+    expect(icon.querySelector('.cite-icon')?.getAttribute('aria-label')).toBe('Linear Algebra, p. 41')
+  })
 })
