@@ -15,6 +15,9 @@
   let { hints, onreveal, onopen, docs }: Props = $props()
 
   const total = $derived(hints.items.length)
+  // The last card is the full solution when the model gave one; the rest are hints.
+  const hintCount = $derived(hints.solution ? total - 1 : total)
+  const isSolution = (card: number) => !!hints.solution && card === total - 1
   // Which card is on top: the newest one turned over, or the first while none are.
   const newest = () => Math.max(0, Math.min(hints.revealed, hints.items.length) - 1)
   let shown = $state(newest())
@@ -56,13 +59,18 @@
     {#key `${shown}/${faceDown}`}
       {#if faceDown}
         <button type="button" class="card back" onclick={reveal}>
-          <span class="number">Hint {shown + 1}</span>
-          <span class="cta">{shown === 0 ? 'Click to see the first hint' : 'Click to see the next hint'}</span>
-          {#if shown === total - 1 && total > 1}<span class="note">The last and most helpful one</span>{/if}
+          {#if isSolution(shown)}
+            <span class="number">Solution</span>
+            <span class="cta">Click to see the full solution</span>
+          {:else}
+            <span class="number">Hint {shown + 1}</span>
+            <span class="cta">{shown === 0 ? 'Click to see the first hint' : 'Click to see the next hint'}</span>
+            {#if shown === total - 1 && total > 1}<span class="note">The last and most helpful one</span>{/if}
+          {/if}
         </button>
       {:else}
         <div class="card face" aria-live="polite">
-          <span class="number">Hint {shown + 1} of {total}</span>
+          <span class="number">{isSolution(shown) ? 'Solution' : `Hint ${shown + 1} of ${hintCount}`}</span>
           <div class="markdown">{@html renderMarkdown(hints.items[shown], docs)}</div>
         </div>
       {/if}

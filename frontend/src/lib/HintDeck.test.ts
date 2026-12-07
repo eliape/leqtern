@@ -27,4 +27,13 @@ describe('HintDeck', () => {
     expect(screen.getByText('Nearly there')).toBeTruthy()
     expect(next().disabled).toBe(true)
   })
+
+  it('labels the last card as the solution when it is one', async () => {
+    const hints = { items: ['Nudge', 'Step', 'Worked out'], revealed: 2, solution: true }
+    render(HintDeck, { hints, onreveal: () => {} })
+    expect(screen.getByText('Hint 2 of 2')).toBeTruthy()
+    await fireEvent.click(next())
+    expect(screen.getByText('Solution')).toBeTruthy()
+    expect(screen.getByText('Click to see the full solution')).toBeTruthy()
+  })
 })

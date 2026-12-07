@@ -1,5 +1,4 @@
 import asyncio
-import hashlib
 import json
 import logging
 import threading
@@ -22,6 +21,7 @@ from .deck import CardDraft, Decks
 from .dedup import SentenceEmbedder
 from .flashcards import FlashcardRequest, make_flashcards, sync_vectors
 from .flashcards import Services as FlashcardServices
+from .images import IMAGE_TYPES, keep_image
 from .index import Indexer
 from .library import Library
 from .notes import MAX_NOTE_CHARS, Note, NoteConflict, Notes, is_note_id
@@ -184,8 +184,7 @@ def doc_pdf(doc_id: str, services: ServicesDep) -> FileResponse:
     return FileResponse(source, media_type="application/pdf")
 
 
-# Images pasted into the chat, kept by their content's hash so the chat can show them again.
-IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg"}
+# The largest image the chat may paste.
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 
@@ -199,13 +198,7 @@ async def add_image(request: Request, services: ServicesDep) -> dict[str, str]:
     data = await request.body()
     if len(data) > MAX_IMAGE_BYTES:
         raise HTTPException(status_code=413, detail="That image is too large.")
-    image_id = hashlib.sha256(data).hexdigest()[:32] + suffix
-    folder = services.images
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / image_id
-    if not path.exists():
-        path.write_bytes(data)
-    return {"id": image_id}
+    return {"id": keep_image(services.images, data, kind)}
 
 
 @app.get("/api/images/{image_id}")
@@ -422,6 +415,7 @@ async def events(
             request.model or services.answer_model,
             notes=notes,
             earlier_work=earlier_work,
+            images=services.images,
         ):
             yield json.dumps(event) + "\n"
     except Exception as error:

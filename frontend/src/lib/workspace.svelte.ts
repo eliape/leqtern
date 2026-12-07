@@ -26,6 +26,7 @@ import {
   uploadDoc,
 } from './api'
 import type { PageContext } from './context'
+import { CODE_STEP } from './steps'
 import { MAX_PASTED, type PastedImage } from './pasted'
 import { type FlashcardRequest, forgetDeck } from './flashcards'
 import { askRequest, contextForRequest, discussionRequest, flashcardRequest, openCard, quizRecord } from './requests'
@@ -57,6 +58,9 @@ export type Quiz = QuizRecord & { reviewing?: 'writing' | 'failed' }
  * `mode` marks the messages of a Socratic session, and a quiz request with the
  * model's quiz. The reader's words in either may be empty: they only pointed at something.
  */
+/** Code the model ran in a row while answering, as it wrote it, and what the runs printed. */
+export type CodeRun = { code: string[]; output: string[] }
+
 export type ChatMessage = {
   id: string
   role: 'user' | 'assistant'
@@ -70,6 +74,8 @@ export type ChatMessage = {
   status?: 'streaming' | 'done' | 'error'
   /** The lookups the model made while answering, e.g. "Read book.pdf, pp. 4–5". */
   steps?: string[]
+  /** On the model's side: the code it ran, one entry per "Running code" step, opened from that step. */
+  runs?: CodeRun[]
   /**
    * On the model's side: the API's summary of what the model thought about while answering
    * (it never returns the thinking itself), and how long it thought. Shown, not sent back.
@@ -953,14 +959,24 @@ export class Workspace {
             continue
           }
           stopThinking()
-          if (event.type === 'hints') answer.hints = { items: event.hints, revealed: 0 }
+          if (event.type === 'hints') answer.hints = { items: event.hints, revealed: 0, solution: event.solution }
           else if (event.type === 'quiz') answer.quiz = { ...event.quiz, picked: event.quiz.questions.map(() => null) }
           else if (event.type === 'text') answer.text += event.text
           else if (event.type === 'note') {
             answer.edits = [...(answer.edits ?? []), event.edit]
             this.noteEdited(topic, event.edit)
           }
-          else answer.steps = [...(answer.steps ?? []), event.text]
+          else if (event.type === 'code') {
+            // Runs in a row share their step: each piece of code or output adds to the newest run.
+            const runs = (answer.runs ??= [])
+            if (!runs.length) runs.push({ code: [], output: [] })
+            const run = runs[runs.length - 1]
+            if (event.code) run.code.push(event.code)
+            if (event.output) run.output.push(event.output)
+          } else {
+            if (event.text === CODE_STEP) (answer.runs ??= []).push({ code: [], output: [] })
+            answer.steps = [...(answer.steps ?? []), event.text]
+          }
         }
       } finally {
         stopThinking()

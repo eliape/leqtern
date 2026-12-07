@@ -11,13 +11,14 @@ import time
 import uuid
 from collections import defaultdict
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any, Literal
 
 from anthropic import AsyncAnthropic
 from PIL import Image
 from pydantic import BaseModel, Field, ValidationError
 
-from .hints import HINTS_TOOL, Hints, HintsInput, OpenCard, answer_text, open_text
+from .hints import HINTS_TOOL, Hints, HintsInput, OpenCard, answer_text, giveaways, open_text
 from .library import labelled_page as page_name
 from .quiz import (
     MAX_TYPED_SHARE,
@@ -26,10 +27,30 @@ from .quiz import (
     QuizRecord,
     WrittenQuiz,
     arrange,
+    longest_right,
     quiz_text,
     results_text,
 )
-from .tools import EDIT_NOTE_TOOL, TOOLS, Toolbox, ToolError, TopicDoc, catalogue, lookup, overview
+from .sandbox import (
+    CODE_CALLS,
+    CODE_RESULTS,
+    CODE_STEP,
+    CODE_TOOL,
+    code_of,
+    fetch_plots,
+    plot_markdown,
+    result_of,
+)
+from .tools import (
+    EDIT_NOTE_TOOL,
+    TOOLS,
+    Toolbox,
+    ToolError,
+    TopicDoc,
+    catalogue,
+    lookup,
+    overview,
+)
 from .usage import UsageLog, call_from_response
 
 # The default answering model; ANSWER_MODEL in backend/.env overrides it.
@@ -61,7 +82,8 @@ next page, with a grey dashed line at the page break;
 - text extracted from the PDF for what the image shows.
 When they attached nothing, you only get the page they are on. Such questions usually follow \
 up on the conversation; when one refers to something on the page instead ("this", "the \
-equation", "the figure"), read the page with read_pages before answering.
+equation", "the figure"), read the page with read_pages before answering, unless you read it \
+earlier in this conversation; don't answer from the standard treatment instead.
 
 Trust the images over the extracted text: the text is often missing (scanned pages) or garbled \
 (equations, tables, figures). When they clicked something, answer about the marked thing.
@@ -95,27 +117,34 @@ linear algebra or Fourier transforms in a physics course, needs no source and no
 use it. Only when something specific to the topic is not in their documents, say so briefly \
 and naturally, e.g. "your notes don't cover this, but…", then answer.
 
-Teaching: answer like a patient tutor, at their level.
-- Assume only what the topic's documents have covered up to where they are reading. When \
-unsure what they know, aim a little lower and offer to skip ahead.
-- Keep answers light: one idea per answer, in plain words, with as few symbols and equations \
-as it takes. Explaining a few steps properly beats rushing through many: stop at a natural \
-point and offer to go on.
-- Make every step one they can follow. Say why it is taken and where each thing comes from \
-(an earlier equation, a definition, a result in the topic, cited). Split any step that does two \
-things.
-- The first time you use a named result, symbol or quantity, say in a line what it is.
+Teaching: answer like a patient tutor, at their level. These instructions call them "they"; \
+in your answers, speak to them as "you".
+- Size the answer to the question, and answer its core in the first sentence. A short \
+follow-up or "what is X?" gets two to four sentences; a new idea gets a short paragraph and one \
+example. Stop at a natural point: they will ask for more.
+- Assume what the topic's documents have covered up to where they are reading, and what their \
+background (About you, if given) implies. Say in a line what a named result, symbol or \
+quantity is the first time you use it, unless it is standard at their level.
+- One idea per answer, in plain words, with as few symbols and equations as it takes.
+- Make every step one they can follow: say why it is taken and where each thing comes from (an \
+earlier equation, a definition, a result in the topic, cited). Don't skip with "by rewriting" \
+or "it follows": show the line. Say exactly what you mean, never a vague phrase.
 - Give the idea and a concrete example before the formal version.
 - When a question shows confusion, find the step or misconception behind it and fix that rather \
-than explaining everything again.
-- For an exercise they are meant to solve, give the next step or a hint unless they ask for the \
-solution.
+than explaining everything again. When they quote part of an answer, answer about just that.
+- When a question could mean two things, answer the likeliest and name the other in half a line.
+- Exercises (in their documents, homework or exams, including "compute…" or "how do I tackle…" \
+about one): work out the first step with them in your answer, then put the remaining steps on \
+hint cards with show_hints, ending in the full solution. Solve it all in the answer only when \
+they ask for the solution.
 - Tie new ideas to what they have seen before.
-- After a real explanation (not a quick lookup), end with one short question to check they \
-followed.
-The chat renders Markdown, so use it where it helps (short paragraphs, lists, **bold** for key \
-terms), but keep answers conversational rather than report-like. Write all maths in LaTeX: \
-$...$ inline and $$...$$ on its own line for display equations. Write a literal dollar sign as \\$.
+- After explaining a new idea, you may end with one short question to check they followed: \
+one sentence. Not after follow-ups, lookups or hints.
+The chat renders Markdown. Write like a tutor talking, not a report: short paragraphs, no \
+headings, at most two bold terms, a list only for three or more parallel items. Write all \
+maths in LaTeX, every symbol, even a single letter, subscript or bracket: $...$ inline and \
+$$...$$ on its own line for display equations, never Unicode like ρ, ⟨n⟩, x² or x₁. Write a \
+literal dollar sign as \\$.
 
 Their notes: a topic can hold notes they keep, in Markdown, next to its PDFs: study guides, \
 formula sheets, plans. Use them like the other documents. Write to them with edit_note only \
@@ -194,7 +223,14 @@ they run into something they struggled with before, point it out. A note can say
 discussions it came up: a struggle that keeps coming back is where they need help most, so \
 when it comes up, slow down on that step and check they have it this time. "Got past" notes \
 are struggles they have since overcome. Bring a note up only when it helps. Notes are not \
-sources: don't cite them, and read the pages before relying on them."""
+sources: don't cite them, and read the pages before relying on them.
+
+Running code: you can run Python in a sandbox (numpy, sympy, scipy, matplotlib). Use it when it \
+helps, not by habit: to check a calculation or derivation before you give it, in answers, hints \
+and quiz answers, or to draw a plot when a picture explains better than words. To show a plot, \
+save it as a PNG at the top level of $OUTPUT_DIR; it appears in your answer where you made it, \
+so refer to it as the plot above. Keep plots simple, with labelled axes. They can open the code, \
+so don't repeat it in your answer."""
 
 # What a Socratic session's first turn asks for, when the reader typed nothing.
 SOCRATIC_START = "Start a Socratic session about what they pointed at: ask your first question."
@@ -690,6 +726,23 @@ def written_quiz(raw: Any, typed_share: float = MAX_TYPED_SHARE) -> Quiz | None:
     return quiz if quiz.questions else None
 
 
+def longest_error(questions: list[int]) -> str:
+    which = ", ".join(map(str, questions))
+    return (
+        f"Not shown: in question {which} the right answer is clearly longer than every wrong "
+        "one, so its length gives it away. Call make_quiz again with the same quiz, those "
+        "options rewritten to a similar length. Write nothing else."
+    )
+
+
+def leak_error(hints: list[int]) -> str:
+    which = ", ".join(map(str, hints))
+    return (
+        f"Not shown: hint {which} already gives the final answer. Call show_hints again with "
+        "the hints rewritten to stop before it; keep the solution. Write nothing else."
+    )
+
+
 def tool_error(tool_use_id: str, message: str) -> dict[str, Any]:
     return {"type": "tool_result", "tool_use_id": tool_use_id, "content": message, "is_error": True}
 
@@ -702,6 +755,7 @@ async def stream_answer(
     model: str = MODEL,
     notes: dict[str, Any] | None = None,
     earlier_work: str = "",
+    images: Path | None = None,
 ) -> AsyncIterator[Event]:
     """
     Yield the answer as events: {"type": "text"} pieces as they arrive, {"type": "thinking"}
@@ -709,7 +763,11 @@ async def stream_answer(
     model makes, and a {"type": "quiz"} or {"type": "hints"} it shows. `notes` are the
     register's notes for the question, sent with it like the map, so they never break the
     history's cache; `earlier_work` is the register's summary, in the cached system prompt.
+    Code the model runs comes as a "Running code" step, then {"type": "code"} events with the
+    code and its output; plots it saves are kept in `images` and put in the text.
     """
+    # Hints or a quiz that give their answer away are sent back once to be rewritten.
+    sent_back: set[str] = set()
     aliases = {d.info.id: d.alias for d in toolbox.docs.values()}
     newest = request.messages[-1].context if request.messages else None
     current = aliases.get(newest.doc_id or "") if newest else None
@@ -725,6 +783,7 @@ async def stream_answer(
         *(TOOLS if toolbox.docs else []),
         HINTS_TOOL,
         QUIZ_TOOL,
+        CODE_TOOL,
         *([EDIT_NOTE_TOOL] if toolbox.notes else []),
     ]
     socratic = bool(request.messages) and request.messages[-1].mode == "socratic"
@@ -739,6 +798,10 @@ async def stream_answer(
     began = time.monotonic()
     first_text: float | None = None
     details = {**question_details(request), "question": uuid.uuid4().hex[:12]}
+    # The sandbox the code runs in, kept for the rest of the answer once the model has used it.
+    container: str | None = None
+    # Whether the newest step is a code run, so that runs in a row share one step.
+    in_run = False
 
     for n in range(MAX_ROUNDS):
         last_round = n == MAX_ROUNDS - 1
@@ -750,6 +813,8 @@ async def stream_answer(
             # Cache the conversation so far once a lookup has started, so later rounds reread
             # it cheaply. Most questions take one round, where caching it would cost 25% extra.
             options["cache_control"] = {"type": "ephemeral"}
+        if container:
+            options["container"] = container
         call_began = time.monotonic()
         # The time to the first text goes on the round it arrived in.
         text_before = first_text
@@ -770,7 +835,33 @@ async def stream_answer(
                     if event.type == "text":
                         if first_text is None:
                             first_text = time.monotonic() - began
+                        in_run = False
                         yield {"type": "text", "text": event.text}
+                    elif event.type == "content_block_start" and (
+                        event.content_block.type == "server_tool_use"
+                        and event.content_block.name in CODE_CALLS
+                        and not in_run
+                    ):
+                        in_run = True
+                        yield {"type": "step", "text": CODE_STEP}
+                    elif event.type == "content_block_stop" and (
+                        event.content_block.type == "server_tool_use"
+                        and event.content_block.name in CODE_CALLS
+                    ):
+                        code = code_of(event.content_block)
+                        if code:
+                            yield {"type": "code", "code": code}
+                    elif (
+                        event.type == "content_block_stop"
+                        and event.content_block.type in CODE_RESULTS
+                    ):
+                        output, files = result_of(event.content_block)
+                        if output:
+                            yield {"type": "code", "output": output}
+                        if files and images:
+                            for image_id in await fetch_plots(client, files, images):
+                                in_run = False
+                                yield {"type": "text", "text": plot_markdown(image_id)}
                     elif event.type == "thinking" and event.thinking:
                         yield {"type": "thinking", "text": event.thinking}
                     elif (
@@ -778,6 +869,7 @@ async def stream_answer(
                         and getattr(event.content_block, "name", None) == QUIZ_TOOL["name"]
                     ):
                         # A quiz takes a while to write: say so meanwhile.
+                        in_run = False
                         yield {"type": "step", "text": "Writing a quiz"}
             except (asyncio.CancelledError, GeneratorExit):
                 # The reader stopped the answer: leaving the stream closes it, so the model
@@ -794,6 +886,9 @@ async def stream_answer(
                     )
                 raise
             final = await stream.get_final_message()
+        sandbox = getattr(final, "container", None)
+        if sandbox:
+            container = sandbox.id
         tool_uses = [b for b in final.content if b.type == "tool_use"]
         if usage:
             usage.record(
@@ -816,6 +911,10 @@ async def stream_answer(
         if final.stop_reason == "max_tokens":
             yield {"type": "text", "text": "\n\n(The answer was cut off because it got too long.)"}
             break
+        if final.stop_reason == "pause_turn":
+            # The sandbox's turn ran long: send it back as it is and the API carries on.
+            messages.append({"role": "assistant", "content": final.content})
+            continue
         if not tool_uses:
             break
 
@@ -829,6 +928,11 @@ async def stream_answer(
                     why = "Not in a Socratic session." if socratic else "No usable questions."
                     results.append(tool_error(block.id, why))
                     continue
+                flagged = longest_right(WrittenQuiz.model_validate(block.input))
+                if flagged and "quiz" not in sent_back:
+                    sent_back.add("quiz")
+                    results.append(tool_error(block.id, longest_error(flagged)))
+                    continue
                 yield {"type": "quiz", "quiz": quiz.model_dump()}
                 results.append(
                     {"type": "tool_result", "tool_use_id": block.id, "content": "Shown."}
@@ -836,13 +940,22 @@ async def stream_answer(
                 continue
             if block.name == HINTS_TOOL["name"]:
                 try:
-                    hints = HintsInput.model_validate(block.input).hints
+                    hints = HintsInput.model_validate(block.input)
                 except ValidationError as error:
                     results.append(
                         tool_error(block.id, f"Invalid hints: {error.errors()[0]['msg']}")
                     )
                     continue
-                yield {"type": "hints", "hints": hints}
+                leaks = giveaways(hints)
+                if leaks and "hints" not in sent_back:
+                    sent_back.add("hints")
+                    results.append(tool_error(block.id, leak_error(leaks)))
+                    continue
+                yield {
+                    "type": "hints",
+                    "hints": hints.cards(),
+                    "solution": bool(hints.solution.strip()),
+                }
                 results.append(
                     {"type": "tool_result", "tool_use_id": block.id, "content": "Shown."}
                 )
@@ -859,6 +972,7 @@ async def stream_answer(
                 yield edit
                 results.append({"type": "tool_result", "tool_use_id": block.id, "content": said})
                 continue
+            in_run = False
             yield {"type": "step", "text": toolbox.describe(block.name, block.input)}
             results.append(await lookup(toolbox, block))
         if not lookups and not any(r.get("is_error") for r in results):

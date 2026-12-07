@@ -81,6 +81,9 @@ class Call:
     # Estimated tokens of each part of the newest question ("image", "page text", "map", ...),
     # on the first call of a question.
     parts: dict[str, int] = field(default_factory=dict)
+    # Code runs in Anthropic's sandbox. They are billed by sandbox time, not tokens, and
+    # an organisation's first 1,550 hours a month are free, so `cost` leaves them out.
+    code_runs: int = 0
 
     def priced(self) -> float:
         """What the call costs at today's prices, as the model that answered when we know it."""
@@ -97,6 +100,8 @@ def call_from_response(kind: str, model: str, response: Any, seconds: float, **e
     cache_read = getattr(usage, "cache_read_input_tokens", None) or 0
     split = getattr(usage, "cache_creation", None)
     cache_write_1h = getattr(split, "ephemeral_1h_input_tokens", None) or 0
+    server_tools = getattr(usage, "server_tool_use", None)
+    code_runs = getattr(server_tools, "code_execution_requests", None) or 0
     served = getattr(response, "model", None)
     # A dated id of the same model ("claude-opus-5-5-2026...") is not a fallback.
     served = served if isinstance(served, str) and not served.startswith(model) else None
@@ -113,6 +118,7 @@ def call_from_response(kind: str, model: str, response: Any, seconds: float, **e
         request_id=getattr(response, "_request_id", None),
         served_model=served,
         stop_reason=getattr(response, "stop_reason", None),
+        code_runs=code_runs,
         **extra,
     )
     call.cost = call.priced()
