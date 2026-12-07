@@ -5,10 +5,11 @@
   import ChatPanel from './lib/ChatPanel.svelte'
   import ContextMenu, { type MenuItem } from './lib/ContextMenu.svelte'
   import DocPane from './lib/DocPane.svelte'
+  import NoteView from './lib/NoteView.svelte'
   import FlashcardDialog from './lib/FlashcardDialog.svelte'
   import FlashcardManager from './lib/FlashcardManager.svelte'
   import { FLASHCARD_ICON } from './lib/flashcards'
-  import type { Heading, PageContext, Pick } from './lib/context'
+  import type { Capture, Heading, PageContext, Pick } from './lib/context'
   import { ASK_ICON, QUIZ_ICON, SOCRATIC_ICON } from './lib/modes'
   import { currentEntry, fromIndex, type ReadingSpot } from './lib/outline'
   import OutlinePanel from './lib/OutlinePanel.svelte'
@@ -262,6 +263,14 @@
   const MAX_MOUNTED = 4
   let mounted = $state<string[]>([])
   const panes: Record<string, DocPane> = $state({})
+  // Notes' tabs, which show Markdown rather than a PDF.
+  const notePanes: Record<string, NoteView> = $state({})
+  /** What a tab shows, PDF or note, for asking about it and going to a spot in it. */
+  type Shown = {
+    capture: (pick?: Pick) => Promise<Capture | undefined>
+    reveal: (target: Pick & { heading?: string }) => void
+  }
+  const paneOf = (id: string): Shown | undefined => panes[id] ?? notePanes[id]
 
   let doc = $derived(workspace.activeDoc)
 
@@ -473,12 +482,12 @@
     const topic = workspace.topicOf(docId)
     if (!picked || !topic) return
     const n = (latestPick[topic.id] = (latestPick[topic.id] ?? 0) + 1)
-    const context = { ...pick, docId, docName: picked.name, pageTexts: [] }
+    const context: PageContext = { ...pick, docId, docName: picked.name, pageTexts: [], ...(picked.note && { kind: 'note' as const }) }
     if (mode === 'quiz') workspace.quizOn(topic.id, context)
     else workspace.attachContext(topic.id, context, mode)
     setChatOpen(true, topic.id)
     tick().then(() => chatPanel?.focus())
-    capturing[topic.id] = (panes[docId]?.capture(pick) ?? Promise.resolve(undefined))
+    capturing[topic.id] = (paneOf(docId)?.capture(pick) ?? Promise.resolve(undefined))
       .then((captured) => {
         // Unless another pick replaced it or it was removed meanwhile.
         if (captured && n === latestPick[topic.id] && topic.context?.docId === docId) {
@@ -554,10 +563,11 @@
     const topic = workspace.topicOf(docId)
     if (!picked || !topic) return
     const context: PageContext = { ...pick, docId, docName: picked.name, pageTexts: [] }
-    const ready = (panes[docId]?.capture(pick) ?? Promise.resolve(undefined)).then(
+    const ready = (paneOf(docId)?.capture(pick) ?? Promise.resolve(undefined)).then(
       (captured) => captured && { ...captured, docId, docName: picked.name },
     )
-    const where = `p. ${pick.page} of ${workspace.docName(docId)}`
+    if (picked.note) context.kind = 'note'
+    const where = picked.note ? workspace.docName(docId) : `p. ${pick.page} of ${workspace.docName(docId)}`
     const about = pick.selection ? `Your selection on ${where}` : `The spot you right-clicked on ${where}`
     making = { topicId: topic.id, source: { kind: 'pick', context, ready }, about }
   }
@@ -576,7 +586,7 @@
   async function openPageContext(topicId: string): Promise<PageContext | undefined> {
     const docId = workspace.topics.find((t) => t.id === topicId)?.activeDocId
     const open = docId ? workspace.docs[docId] : undefined
-    const captured = docId ? await panes[docId]?.capture() : undefined
+    const captured = docId ? await paneOf(docId)?.capture() : undefined
     return open && captured ? { ...captured, docId: open.id, docName: open.name } : undefined
   }
 
@@ -586,20 +596,20 @@
   }
 
   /** Show where a chat chip or citation points: its tab, page and spot. */
-  async function reveal(target: Pick & { docId: string }) {
+  async function reveal(target: Pick & { docId: string; heading?: string }) {
     if (!workspace.docs[target.docId]) return
     workspace.openDoc(target.docId)
     await tick()
-    const pane = panes[target.docId]
+    const pane = paneOf(target.docId)
     if (pane) pane.reveal(target)
     // A tab not opened before has no pane until its PDF has been fetched: show the spot once it has one.
     else pendingReveals[target.docId] = target
   }
 
-  const pendingReveals: Record<string, Pick> = $state({})
+  const pendingReveals: Record<string, Pick & { heading?: string }> = $state({})
   $effect(() => {
     for (const [id, target] of Object.entries(pendingReveals)) {
-      const pane = panes[id]
+      const pane = paneOf(id)
       if (!pane) continue
       delete pendingReveals[id]
       pane.reveal(target)
@@ -674,6 +684,11 @@
     void workspace.indexing[id]?.pagesDone
     let stale = false
     ;(async () => {
+      if (workspace.docs[id]?.note) {
+        const entries = (await notePanes[id]?.outline()) ?? []
+        if (!stale) outline = { docId: id, entries }
+        return
+      }
       const bookmarks = (await panes[id]?.outline()) ?? []
       const entries = bookmarks.length
         ? bookmarks.map((b) => ({ ...b, level: Math.min(b.level, 3) }))
@@ -715,6 +730,7 @@
   })
 
   function outlineEmpty(docId: string): string {
+    if (workspace.docs[docId]?.note) return 'This note has no headings yet. Start a line with #, ## or ### to add one.'
     const state = workspace.indexing[docId]
     if (state?.status === 'error') return 'This PDF has no outline of its own, and it could not be indexed to make one.'
     if (state && state.status !== 'ready') return 'This PDF has no outline of its own. One will appear here as it is indexed.'
@@ -722,7 +738,8 @@
   }
 
   function goToSection(heading: Heading) {
-    pane()?.goToHeading(heading)
+    if (doc?.note) notePanes[doc.id]?.goToHeading(heading)
+    else pane()?.goToHeading(heading)
     outlineOpen = false
   }
 
@@ -971,7 +988,20 @@
       {#each mounted as id (id)}
         {@const d = workspace.docs[id]}
         {@const failed = workspace.pdfErrors[id]}
-        {#if d && (failed || !d.data)}
+        {#if d?.note}
+          <div class="tabpanel" class:active={id === doc?.id} inert={id !== doc?.id} role="tabpanel" aria-label={workspace.docName(id)}>
+            <NoteView
+              bind:this={notePanes[id]}
+              {workspace}
+              docId={id}
+              active={id === doc?.id}
+              oncontextpick={(pick, at) => (menu = { docId: id, pick, ...at })}
+              onreadingspot={(spot) => {
+                reading[id] = spot
+              }}
+            />
+          </div>
+        {:else if d && (failed || !d.data)}
           <div class="tabpanel" class:active={id === doc?.id} inert={id !== doc?.id} role="tabpanel" aria-label={workspace.docName(id)}>
             <div class="empty">
               {#if failed}
@@ -1044,13 +1074,14 @@
         <div class="empty">
           <p>Open a PDF to start reading.</p>
           <button type="button" onclick={() => fileInput.click()}>Choose a file</button>
-          <p class="hint">or drop PDFs anywhere in this window</p>
+          <p class="hint">or drop PDFs anywhere in this window, or <button type="button" class="inline-link" onclick={() => workspace.newNote()}>start a note</button></p>
         </div>
       {:else if !doc}
         <div class="empty">
           <p>Add a PDF to {workspace.activeTopic.name}.</p>
           <button type="button" onclick={() => fileInput.click()}>Choose a file</button>
           <p class="hint">Each PDF in a topic opens as a tab, so you can switch between them.</p>
+          <p class="hint">Or <button type="button" class="inline-link" onclick={() => workspace.newNote()}>start a note</button> to write in.</p>
         </div>
       {/if}
       {#if dragging}
@@ -1085,6 +1116,18 @@
   }
   .app.tab-dragging :is(.stage, :global(#chat-panel), :global(#topics-sidebar)) {
     pointer-events: none;
+  }
+
+  .inline-link {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
+  }
+  .inline-link:hover {
+    text-decoration: underline;
   }
 
   .error {

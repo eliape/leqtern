@@ -23,6 +23,7 @@
   /** The heading the cited page falls under: the last one starting on or before it. */
   function sectionOf(cite: Cite): string | undefined {
     const id = docOf(cite)
+    if (cite.heading) return undefined
     return id ? sections[id]?.findLast((s) => s.start_page <= cite.page)?.title : undefined
   }
 
@@ -34,6 +35,8 @@
   })
 
   function pagesOf(places: Cite[]): string {
+    const headings = places.filter((c) => c.heading).map((c) => c.heading)
+    if (headings.length) return headings.join(', ')
     const many = places.length > 1 || places[0].end
     return (many ? 'pp. ' : 'p. ') + places.map((c) => (c.end ? `${c.page}–${c.end}` : c.page)).join(', ')
   }

@@ -7,6 +7,8 @@
   const ARCHIVE_ICON = 'M3 4h18v4H3zM5 8v12h14V8M10 12h4'
   import { marquee } from './marquee'
   import { confirmDeleteTopic } from './deleteTopic'
+  import { fetchNote } from './api'
+  import { downloadNote, flushNotes } from './notes'
   import DiscussionsDialog from './DiscussionsDialog.svelte'
   import SourcesDialog from './SourcesDialog.svelte'
   import SourceFilterMenu from './SourceFilterMenu.svelte'
@@ -138,6 +140,18 @@
   }
 
   const remove = (id: string, name: string) => confirmDeleteTopic(workspace, id, name)
+
+  /** Download a note as a Markdown file, with what was just typed in it. */
+  async function downloadSource(id: string) {
+    const serverId = workspace.indexing[id]?.serverId
+    if (!serverId) return
+    await flushNotes()
+    try {
+      downloadNote(workspace.docName(id), (await fetchNote(serverId)).text)
+    } catch (error) {
+      alert(`Could not download the note (${error instanceof Error ? error.message : String(error)}).`)
+    }
+  }
 
   function openChat(topicId: string, chatId: string) {
     workspace.selectTopic(topicId)
@@ -554,6 +568,19 @@
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" /></svg>
                             Rename
                           </button>
+                          {#if workspace.docs[id]?.note}
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onclick={() => {
+                                menuId = undefined
+                                void downloadSource(id)
+                              }}
+                            >
+                              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg>
+                              Download note
+                            </button>
+                          {/if}
                           <button
                             type="button"
                             role="menuitem"
