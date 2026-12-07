@@ -147,14 +147,15 @@ describe('ChatPanel', () => {
     expect(log.querySelectorAll('.message')[0].querySelector('.chip')).toBeNull()
   })
 
-  it('shows answers as Markdown with typeset maths, and questions as typed', async () => {
+  it('shows answers as Markdown with typeset maths, and questions as typed with their maths typeset', async () => {
     const { topic, panel } = setup()
     chatOf(topic).messages.push(
       { id: 'q', role: 'user', text: 'What is **this** $x$?' },
       { id: 'a', role: 'assistant', text: 'It is **the variance**:\n\n$$\\sigma^2 = E[(X-\\mu)^2]$$' },
     )
     const log = await panel.findByRole('log')
-    expect(log.querySelector('.user')).toHaveTextContent('What is **this** $x$?')
+    expect(log.querySelector('.user .text')).toHaveTextContent(/^What is \*\*this\*\*/)
+    expect(log.querySelector('.user .katex')).not.toBeNull()
     expect(log.querySelector('.assistant strong')).toHaveTextContent('the variance')
     expect(log.querySelector('.assistant .katex-display')).not.toBeNull()
   })

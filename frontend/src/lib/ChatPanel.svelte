@@ -4,7 +4,7 @@
   import { clampWidth, DEFAULT_WIDTH, MIN_WIDTH, readWidth, WIDTH_KEY } from './chatWidth'
   import { contextLabel, type PageContext, type Pick } from './context'
   import Dropdown from './Dropdown.svelte'
-  import { BOOK_ICON, type CitableDocs, type Cite, citeLabel, renderMarkdown, selectedMarkdown } from './markdown'
+  import { BOOK_ICON, type CitableDocs, type Cite, citeLabel, renderMarkdown, renderMaths, selectedMarkdown } from './markdown'
   import { fetchIndexSections, type IndexSection } from './api'
   import { CardHover } from './cardHover.svelte'
   import CitationCard from './CitationCard.svelte'
@@ -499,7 +499,8 @@
                 ></div>
               {/if}
             {:else if message.text}
-              <span class="text">{message.text}</span>
+              <!-- What the reader typed stays plain text, with only its maths typeset. -->
+              <span class="text markdown typed">{@html renderMaths(message.text)}</span>
             {/if}
             {#if message.quiz}
               <QuizCard
@@ -858,6 +859,9 @@
   }
   .text.markdown {
     white-space: normal;
+  }
+  .text.markdown.typed {
+    white-space: pre-wrap;
   }
   /* Roomier reading text, close to the Claude app: taller lines and a full blank line between paragraphs. */
   .message .text {
