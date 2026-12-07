@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import logging
 import threading
@@ -110,6 +111,7 @@ class Services:
         self.saved = SavedWorkspace(settings.data_dir / "workspace.json")
         self.registers = Registers(settings.data_dir / "registers")
         self.decks = Decks(settings.data_dir / "decks")
+        self.images = settings.data_dir / "images"
         self.embedder = SentenceEmbedder(settings.embedding_model, settings.embeddings)
         self.indexer = Indexer(self.library, self.usage, lambda: make_client(get_settings()))
 
@@ -178,6 +180,40 @@ def doc_pdf(doc_id: str, services: ServicesDep) -> FileResponse:
     if not doc_id.isalnum() or not source.is_file():
         raise HTTPException(status_code=404, detail="No such document.")
     return FileResponse(source, media_type="application/pdf")
+
+
+# Images pasted into the chat, kept by their content's hash so the chat can show them again.
+IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg"}
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+
+
+@app.post("/api/images")
+async def add_image(request: Request, services: ServicesDep) -> dict[str, str]:
+    """Keep a pasted image (sent as the request body, PNG or JPEG); returns its id."""
+    kind = request.headers.get("content-type", "").split(";")[0].strip()
+    suffix = IMAGE_TYPES.get(kind)
+    if not suffix:
+        raise HTTPException(status_code=415, detail="Send a PNG or JPEG image.")
+    data = await request.body()
+    if len(data) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="That image is too large.")
+    image_id = hashlib.sha256(data).hexdigest()[:32] + suffix
+    folder = services.images
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / image_id
+    if not path.exists():
+        path.write_bytes(data)
+    return {"id": image_id}
+
+
+@app.get("/api/images/{image_id}")
+def image(image_id: str, services: ServicesDep) -> FileResponse:
+    name, _, suffix = image_id.partition(".")
+    path = services.images / image_id
+    if not name.isalnum() or f".{suffix}" not in IMAGE_TYPES.values() or not path.is_file():
+        raise HTTPException(status_code=404, detail="No such image.")
+    media = next(k for k, v in IMAGE_TYPES.items() if v == f".{suffix}")
+    return FileResponse(path, media_type=media)
 
 
 @app.get("/api/workspace")
