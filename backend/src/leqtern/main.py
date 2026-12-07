@@ -12,7 +12,7 @@ from urllib.parse import quote, urlsplit
 import anthropic
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import deck as decks
 from .anki import package
@@ -24,6 +24,7 @@ from .flashcards import FlashcardRequest, make_flashcards, sync_vectors
 from .flashcards import Services as FlashcardServices
 from .index import Indexer
 from .library import Library
+from .notes import MAX_NOTE_CHARS, Note, NoteConflict, Notes, is_note_id
 from .quiz import QuizRecord, review
 from .register import (
     TIDY_AFTER,
@@ -112,6 +113,7 @@ class Services:
         self.registers = Registers(settings.data_dir / "registers")
         self.decks = Decks(settings.data_dir / "decks")
         self.images = settings.data_dir / "images"
+        self.notes = Notes(settings.data_dir / "notes")
         self.embedder = SentenceEmbedder(settings.embedding_model, settings.embeddings)
         self.indexer = Indexer(self.library, self.usage, lambda: make_client(get_settings()))
 
@@ -216,6 +218,61 @@ def image(image_id: str, services: ServicesDep) -> FileResponse:
     return FileResponse(path, media_type=media)
 
 
+class NoteText(BaseModel):
+    text: str = Field(default="", max_length=MAX_NOTE_CHARS)
+
+
+def note_view(note: Note) -> dict[str, Any]:
+    return {"id": note.id, "text": note.text, "revision": note.revision}
+
+
+@app.post("/api/notes")
+def create_note(body: NoteText, services: ServicesDep) -> dict[str, Any]:
+    """Start a note (a Markdown source of a topic), empty unless text is given."""
+    return note_view(services.notes.create(body.text))
+
+
+@app.get("/api/notes/{note_id}")
+def get_note(note_id: str, services: ServicesDep) -> dict[str, Any]:
+    note = services.notes.get(note_id)
+    if note is None:
+        raise HTTPException(status_code=404, detail="No such note.")
+    return note_view(note)
+
+
+@app.put("/api/notes/{note_id}")
+def save_note(
+    note_id: str,
+    body: NoteText,
+    services: ServicesDep,
+    base: int | None = Query(None, description="The revision the text was edited from"),
+) -> dict[str, Any]:
+    """Save the reader's text. 409 when the note changed since `base`, e.g. by the chat."""
+    try:
+        return note_view(services.notes.save(note_id, body.text, base))
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail="No such note.") from error
+    except NoteConflict as error:
+        raise HTTPException(status_code=409, detail="The note changed meanwhile.") from error
+
+
+@app.post("/api/notes/{note_id}/undo")
+def undo_note_edit(
+    note_id: str,
+    services: ServicesDep,
+    revision: int = Query(description="The revision the edit made"),
+) -> dict[str, Any]:
+    """Put a note back as it was before the chat's edit, if nothing changed it since."""
+    try:
+        return note_view(services.notes.undo(note_id, revision))
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail="No such note.") from error
+    except NoteConflict as error:
+        raise HTTPException(
+            status_code=409, detail="The note was changed after this edit, so it can't be undone."
+        ) from error
+
+
 @app.get("/api/workspace")
 def load_workspace(services: ServicesDep) -> dict[str, Any]:
     """
@@ -252,6 +309,12 @@ def delete_unused(
     deleted, later = [], []
     for doc_id in dict.fromkeys(ids):
         if doc_id in used or not doc_id.isalnum():
+            continue
+        if is_note_id(doc_id):
+            if time.time() - services.notes.added_at.get(doc_id, 0) < KEEP_NEW_SECONDS:
+                later.append(doc_id)
+            elif services.notes.remove(doc_id):
+                deleted.append(doc_id)
             continue
         if time.time() - services.library.added_at.get(doc_id, 0) < KEEP_NEW_SECONDS:
             later.append(doc_id)
@@ -345,7 +408,10 @@ async def events(
     try:
         toolbox = Toolbox(
             services.library,
-            topic_docs(services.library, services.indexer, request.docs, request.doc_names),
+            topic_docs(
+                services.library, services.indexer, request.docs, request.doc_names, services.notes
+            ),
+            services.notes,
         )
         notes, earlier_work = await register_notes(request, services)
         async for event in stream_answer(
@@ -529,7 +595,8 @@ async def flashcard_events(
     if doc_id and doc_id not in ids:
         ids.append(doc_id)
     toolbox = Toolbox(
-        services.library, topic_docs(services.library, services.indexer, ids, request.doc_names)
+        services.library,
+        topic_docs(services.library, services.indexer, ids, request.doc_names, services.notes),
     )
     try:
         register = await services.registers.settled(request.topic_id)
