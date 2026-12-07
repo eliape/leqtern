@@ -23,6 +23,7 @@ import {
   uploadDoc,
 } from './api'
 import type { PageContext } from './context'
+import { MAX_PASTED, type PastedImage } from './pasted'
 import { type FlashcardRequest, forgetDeck } from './flashcards'
 import { askRequest, contextForRequest, discussionRequest, flashcardRequest, openCard, quizRecord } from './requests'
 import { restoredSourceView, type SourceView } from './sources'
@@ -58,6 +59,8 @@ export type ChatMessage = {
   context?: PageContext
   /** On the reader's side: the part of an earlier answer they replied to. */
   quote?: string
+  /** On the reader's side: images they pasted into the box. Saved with only their thumbnails. */
+  images?: PastedImage[]
   mode?: 'socratic' | 'quiz'
   status?: 'streaming' | 'done' | 'error'
   /** The lookups the model made while answering, e.g. "Read book.pdf, pp. 4–5". */
@@ -190,6 +193,8 @@ export type Topic = {
   draft: string
   context?: PageContext
   quote?: string
+  /** Images pasted into the box for the next question. Not saved. */
+  images?: PastedImage[]
   /**
    * What the topic covers and what the reader studies it for, like a syllabus or "Exam in
    * December", in their words (Scope and conventions, in the topic's ⋮ menu).
@@ -215,7 +220,7 @@ export type SavedDoc = {
  * needs. Workspaces saved before a topic had several discussions have one `chat` and `mode`, and
  * ones saved before its scope have a `purpose` in its place.
  */
-export type SavedTopic = Omit<Topic, 'docIds' | 'openDocIds' | 'draft' | 'context' | 'quote' | 'chats' | 'chatId'> & {
+export type SavedTopic = Omit<Topic, 'docIds' | 'openDocIds' | 'draft' | 'context' | 'quote' | 'images' | 'chats' | 'chatId'> & {
   docs: SavedDoc[]
   /** The ids of the open tabs, in order. Saved before sources could be closed: all are open. */
   open?: string[]
@@ -650,6 +655,20 @@ export class Workspace {
     if (topic) topic.context = context
   }
 
+  /** Add pasted images to the topic's next question, up to MAX_PASTED in all. */
+  addImages(topicId: string, images: PastedImage[]) {
+    const topic = this.topics.find((t) => t.id === topicId)
+    if (topic) topic.images = [...(topic.images ?? []), ...images].slice(0, MAX_PASTED)
+  }
+
+  /** Take a pasted image off the topic's next question. */
+  removeImage(topicId: string, imageId: string) {
+    const topic = this.topics.find((t) => t.id === topicId)
+    if (!topic?.images) return
+    topic.images = topic.images.filter((i) => i.id !== imageId)
+    if (!topic.images.length) topic.images = undefined
+  }
+
   /**
    * Take the attached spot off the topic's next question. A spot attached for a Socratic
    * session or a quiz is what that mode was waiting for, so taking it off cancels the mode too.
@@ -770,7 +789,7 @@ export class Workspace {
     if (!topic || !chat || answer?.id !== answerId || answer.status !== 'error' || question?.role !== 'user') return false
     // The open page went with a question that had nothing attached; the retry takes the page it is on then.
     const pointed = question.context?.point || question.context?.selection
-    const asked = { text: question.text, context: pointed ? question.context : undefined, quote: question.quote, mode: question.mode }
+    const asked = { text: question.text, context: pointed ? question.context : undefined, quote: question.quote, images: question.images, mode: question.mode }
     this.takeBack(topic, chat, asked, question, answer)
     return true
   }
@@ -795,7 +814,7 @@ export class Workspace {
     const topic = this.topics.find((t) => t.id === topicId)
     if (!topic || this.isAnswering(topicId)) return false
     const { mode } = chatOf(topic)
-    return !!topic.draft.trim() || (mode === 'socratic' && !!topic.context)
+    return !!topic.draft.trim() || !!topic.images?.length || (mode === 'socratic' && !!topic.context)
   }
 
   /**
@@ -811,14 +830,16 @@ export class Workspace {
   ): Promise<void> {
     const topic = this.topics.find((t) => t.id === topicId)
     if (!topic || !this.canSend(topicId)) return
-    const { context, quote } = topic
+    const { context, quote, images } = topic
     const chat = chatOf(topic)
     const mode = chat.mode !== 'normal' && { mode: chat.mode }
     const open = openCard(chat.messages)
-    const question = { text: topic.draft.trim(), context, ...(quote && { quote }), ...mode, ...(open && { open }) }
+    const pasted = images?.length && { images }
+    const question = { text: topic.draft.trim(), context, ...(quote && { quote }), ...pasted, ...mode, ...(open && { open }) }
     topic.draft = ''
     topic.context = undefined
     topic.quote = undefined
+    topic.images = undefined
   const fill = context ? undefined : fallback
     await this.converse(topic, chat, question, fill, async (answer, request, signal) => {
       // When the current stretch of thinking began; the model can think again after a lookup.
@@ -977,7 +998,7 @@ export class Workspace {
   private async converse(
     topic: Topic,
     chat: Chat,
-    asked: Pick<ChatMessage, 'text' | 'context' | 'quote' | 'mode' | 'open'>,
+    asked: Pick<ChatMessage, 'text' | 'context' | 'quote' | 'images' | 'mode' | 'open'>,
     fill: (() => Promise<PageContext | undefined>) | undefined,
     respond: (answer: ChatMessage, request: AskRequest, signal: AbortSignal) => Promise<void>,
   ): Promise<void> {
@@ -1036,7 +1057,7 @@ export class Workspace {
   private takeBack(
     topic: Topic,
     chat: Chat,
-    asked: Pick<ChatMessage, 'text' | 'context' | 'quote' | 'mode'>,
+    asked: Pick<ChatMessage, 'text' | 'context' | 'quote' | 'images' | 'mode'>,
     question: ChatMessage,
     answer: ChatMessage,
   ) {
@@ -1046,6 +1067,7 @@ export class Workspace {
     topic.draft = [asked.text, typed].filter(Boolean).join('\n\n')
     topic.context ??= asked.context
     topic.quote ??= asked.quote
+    if (asked.images?.length) topic.images = [...asked.images, ...(topic.images ?? [])].slice(0, MAX_PASTED)
   }
 
   /**

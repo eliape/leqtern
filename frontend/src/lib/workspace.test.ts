@@ -676,6 +676,35 @@ describe('Workspace.ask', () => {
     expect(requests[3].messages.at(-1)).toMatchObject({ text: 'the limit', mode: 'socratic', context: { page: 7 } })
   })
 
+  it('sends pasted images with the newest question only, and saves only their thumbnails', async () => {
+    const ws = new Workspace()
+    ws.addDoc('notes.pdf', bytes(1))
+    const topic = ws.activeTopic!
+    const requests: AskRequest[] = []
+    const stream = async function* (request: AskRequest) {
+      requests.push(request)
+      yield { type: 'text' as const, text: 'It is a matrix.' }
+    }
+    const image = { id: 'i1', data: 'PNGDATA', mediaType: 'image/png' as const, thumbnail: 'data:image/jpeg;base64,T' }
+    ws.addImages(topic.id, [image])
+    // An image alone can be sent.
+    expect(ws.canSend(topic.id)).toBe(true)
+    await ws.ask(topic.id, undefined, stream)
+    expect(topic.images).toBeUndefined()
+    expect(requests[0].messages.at(-1)).toMatchObject({ text: '', images: [{ media_type: 'image/png', data: 'PNGDATA' }] })
+
+    topic.draft = 'And its inverse?'
+    await ws.ask(topic.id, undefined, stream)
+    expect(requests[1].messages[0].images).toEqual([{ media_type: 'image/png' }])
+
+    const saved = ws.snapshot().topics[0].chats![0].messages[0]
+    expect(saved.images).toEqual([{ id: 'i1', mediaType: 'image/png', thumbnail: 'data:image/jpeg;base64,T' }])
+
+    ws.addImages(topic.id, [image])
+    ws.removeImage(topic.id, 'i1')
+    expect(topic.images).toBeUndefined()
+  })
+
   it('asks typed questions Socratically once the mode is picked, until a spot is clicked', async () => {
     const ws = new Workspace()
     const doc = ws.addDoc('notes.pdf', bytes(1))

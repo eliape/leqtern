@@ -14,6 +14,7 @@ from leqtern.ask import (
     SYSTEM_PROMPT,
     AskRequest,
     Context,
+    PastedImage,
     Point,
     Turn,
     build_messages,
@@ -647,3 +648,23 @@ def test_earlier_struggles_go_in_the_cached_system_prompt() -> None:
     assert "<earlier_work>\n- Struggled with: Signs" in blocks[-1]["text"]
     assert "cache_control" in blocks[-1]
     assert "earlier_work" not in system_blocks("T")[-1]["text"]
+
+
+def test_pasted_images_go_with_the_newest_question_only():
+    request = AskRequest(
+        topic="Linear algebra",
+        messages=[
+            Turn(role="user", text="", images=[PastedImage(media_type="image/png", data="AAA")]),
+            Turn(role="assistant", text="A matrix."),
+            Turn(role="user", text="Inverse?", images=[PastedImage(data="BBB")]),
+        ],
+    )
+    first, _, newest = build_messages(request)
+    assert [b["type"] for b in first["content"]] == ["text", "text"]
+    assert "no longer shown" in first["content"][0]["text"]
+    assert first["content"][1]["text"]  # never an empty text block
+    images = [b for b in newest["content"] if b["type"] == "image"]
+    assert images == [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "BBB"}}
+    ]
+    assert newest["content"][-1]["text"] == "Inverse?"

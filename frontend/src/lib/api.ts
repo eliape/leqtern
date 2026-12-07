@@ -43,6 +43,8 @@ export type AskTurn = {
   role: 'user' | 'assistant'
   text: string
   context?: Record<string, unknown>
+  /** Images the reader pasted; only the newest question sends their data. */
+  images?: { media_type: string; data?: string }[]
   /** Set on the reader's turns in a Socratic session, where the model asks the questions, and on quiz requests from older chats. */
   mode?: 'socratic' | 'quiz'
   /** On the model's side: a quiz it wrote, with how the reader did. */
