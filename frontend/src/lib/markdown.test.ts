@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type CitableDocs, renderMarkdown, selectedMarkdown } from './markdown'
+import { type CitableDocs, renderMarkdown, renderMaths, selectedMarkdown } from './markdown'
 
 const html = (source: string, docs?: CitableDocs) => {
   const div = document.createElement('div')
@@ -154,5 +154,20 @@ describe('selectedMarkdown', () => {
     const icon = document.createElement('div')
     icon.innerHTML = renderMarkdown('True (book.pdf, p. 41).', { names: ['book.pdf'], titles: { 'book.pdf': 'Linear Algebra' } })
     expect(icon.querySelector('.cite-icon')?.getAttribute('aria-label')).toBe('Linear Algebra, p. 41')
+  })
+})
+
+describe('renderMaths', () => {
+  it('typesets $$...$$ and $...$ and leaves the rest as plain text', () => {
+    const html = renderMaths('Why is $x^2$ <b>*not*</b>\n$$\\int_0^1 f$$\nok?')
+    expect(html).toContain('class="katex"')
+    expect(html).toContain('<span class="math-display">')
+    expect(html).toContain('&lt;b&gt;*not*&lt;/b&gt;')
+    expect(html).not.toContain('\n<span class="math-display">')
+    expect(html).toContain('</span>ok?')
+  })
+
+  it('keeps prices as text', () => {
+    expect(renderMaths('costs $5 and $10')).toBe('costs $5 and $10')
   })
 })

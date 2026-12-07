@@ -93,6 +93,39 @@ export function renderMarkdown(source: string, docs?: CitableDocs): string {
 }
 
 /**
+ * What the reader typed, as safe HTML: plain text with only its maths typeset ($$...$$ or \[...\]
+ * as display, $...$ or \(...\) inline, by the same rules as answers). Nothing else is read as
+ * Markdown, so a typed * or # stays as typed.
+ */
+export function renderMaths(source: string): string {
+  const pattern = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)\$(?!\d)/g
+  let html = ''
+  let last = 0
+  for (const match of source.matchAll(pattern)) {
+    const [raw, dollars, brackets, parens, single] = match
+    let before = source.slice(last, match.index)
+    const display = dollars !== undefined || brackets !== undefined
+    // $$...$$ alone on its line is a display formula; the line breaks around it are its own.
+    const alone = display && /(^|\n)[^\S\n]*$/.test(before) && /^[^\S\n]*(\n|$)/.test(source.slice(match.index + raw.length))
+    if (alone) before = before.replace(/\n[^\S\n]*$/, '')
+    html += escapeHtml(before)
+    const text = (dollars ?? brackets ?? parens ?? single).trim()
+    html += display
+      ? `<span class="math-display">${tex(text, true)}</span>`
+      : text.length > LONG_INLINE
+        ? `<span class="math-long">${tex(text, false)}</span>`
+        : tex(text, false)
+    last = match.index + raw.length
+    if (alone) last += /^[^\S\n]*\n?/.exec(source.slice(last))![0].length
+  }
+  html += escapeHtml(source.slice(last))
+  return DOMPurify.sanitize(html, { ADD_TAGS: ['semantics', 'annotation'], ADD_ATTR: ['encoding'] })
+}
+
+const escapeHtml = (text: string) =>
+  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+/**
  * The text of a selection in a rendered answer, to quote it back: maths goes back to its LaTeX
  * (from KaTeX's annotation, as $...$ or $$...$$) and blocks keep their line breaks.
  */
