@@ -176,7 +176,7 @@
         </div>
       {:else}
         <div class="feedback" role="status">
-          <p class="wrote"><span class="label">You wrote</span> {typedText(quiz, step)}</p>
+          <p class="wrote"><span class="label">You wrote</span> <span class="markdown">{@html inline(typedText(quiz, step) ?? '')}</span></p>
           <div class="model-answer">
             <span class="label">Model answer</span>
             <div class="markdown">{@html renderMarkdown(question.model_answer ?? '', docs)}</div>
@@ -215,7 +215,7 @@
             {picked === question.answer ? 'Right.' : `Not quite: the answer is ${LETTERS[question.answer]}.`}
           </p>
           {#if typedText(quiz, step)}
-            <p class="wrote"><span class="label">Your guess</span> {typedText(quiz, step)}</p>
+            <p class="wrote"><span class="label">Your guess</span> <span class="markdown">{@html inline(typedText(quiz, step) ?? '')}</span></p>
           {/if}
           <div class="markdown">{@html renderMarkdown(question.explanation, docs)}</div>
           <button type="button" class="next" onclick={() => ((step += 1), (filling = step === total))}>
@@ -280,10 +280,10 @@
               <p class="muted-note">Used {quiz.hints_used[i] === 1 ? 'a hint' : `${quiz.hints_used[i]} hints`}</p>
             {/if}
             {#if isTyped(quiz, i)}
-              <p class="wrote"><span class="label">You wrote</span> {typedText(quiz, i) ?? '–'}</p>
+              <p class="wrote"><span class="label">You wrote</span> <span class="markdown">{@html inline(typedText(quiz, i) ?? '–')}</span></p>
               {#if grade}
                 <p class="grade" class:right={ok} class:partly={grade.verdict === 'partly'}>
-                  {VERDICTS[grade.verdict]}.{grade.feedback ? ` ${grade.feedback}` : ''}
+                  {VERDICTS[grade.verdict]}.{#if grade.feedback}{' '}<span class="markdown">{@html inline(grade.feedback)}</span>{/if}
                 </p>
               {:else if quiz.reviewing === 'writing'}
                 <p class="muted-note">Grading…</p>
@@ -295,7 +295,7 @@
             {:else}
               {@render choices(q, choice, false)}
               {#if typedText(quiz, i)}
-                <p class="wrote"><span class="label">Your guess</span> {typedText(quiz, i)}</p>
+                <p class="wrote"><span class="label">Your guess</span> <span class="markdown">{@html inline(typedText(quiz, i) ?? '')}</span></p>
               {/if}
             {/if}
             <div class="markdown explanation">{@html renderMarkdown(q.explanation, docs)}</div>

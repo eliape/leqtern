@@ -333,7 +333,7 @@ describe('ChatPanel', () => {
       recommend: () =>
         new Promise<void>((resolve) => (reviewed = resolve)).then(() => ({
           text: 'Go over the power rule.',
-          grades: [null, { verdict: 'wrong' as const, feedback: 'The power drops by one.' }],
+          grades: [null, { verdict: 'wrong' as const, feedback: 'The power drops by one: $3x^2$.' }],
         })),
     }
     await workspace.ask(topic.id, undefined, async function* () {
@@ -396,7 +396,11 @@ describe('ChatPanel', () => {
     reviewed()
     await vi.waitFor(() => expect(quiz.getByText('Go over the power rule.')).toBeInTheDocument())
     await fireEvent.click(quiz.getByRole('button', { name: 'Details' }))
-    expect(quiz.getByText('Not right. The power drops by one.')).toBeInTheDocument()
+    // Maths in the feedback is typeset, not left as LaTeX.
+    const grade = quiz.getByText(/^Not right\./)
+    expect(grade).toHaveTextContent('Not right. The power drops by one:')
+    expect(grade.querySelector('.katex')).not.toBeNull()
+    expect(grade.textContent).not.toContain('$')
     expect(quiz.getByText('Used 2 hints')).toBeInTheDocument()
   })
 
