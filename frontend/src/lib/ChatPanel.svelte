@@ -1189,8 +1189,9 @@
   .steps li::before {
     content: '↳ ';
   }
-  .steps .code-step {
-    display: flex;
+  /* A code run is a fold like "Thought for 4s", so it lines up with it rather than with lookups. */
+  .steps .code-step::before {
+    content: none;
   }
   .code-step details {
     min-width: 0;
@@ -1250,7 +1251,7 @@
     display: block;
     max-width: 100%;
     max-height: 22rem;
-    margin: 0.5rem 0;
+    margin: 0.5rem auto;
     border-radius: 6px;
     background: #fff;
     cursor: zoom-in;
