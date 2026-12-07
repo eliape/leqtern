@@ -1,6 +1,5 @@
 <!--
-  A small copy button that appears at the bottom right corner of a typeset formula while the
-  pointer is over it, and copies the formula's LaTeX (from KaTeX's annotation). One button
+  A small copy button that appears by a typeset formula while the pointer is over it, and copies the formula's LaTeX (from KaTeX's annotation). One button
   serves every formula in the app: chat answers, quizzes, hints and flashcards.
 -->
 <script lang="ts">
@@ -13,7 +12,8 @@
   let x = $state(0)
   let y = $state(0)
   let copied = $state(false)
-  let beside = $state(false)
+  /** Whether the button floats above its formula, so its tooltip goes above too, off the formula. */
+  let up = $state(false)
   let button = $state<HTMLButtonElement>()
   let hideTimer: ReturnType<typeof setTimeout> | undefined
   let copiedTimer: ReturnType<typeof setTimeout> | undefined
@@ -35,10 +35,35 @@
     hideTimer = setTimeout(() => (formula = undefined), HIDE_DELAY)
   }
 
+  /** The button's size and its gap from the formula, in pixels. */
+  const SIZE = 22
+  const GAP = 6
+  const WIDE_GAP = 12
+
+  /** The box the button must stay inside: the nearest scrolling area (the chat log, a dialog), else the window. */
+  function boundsOf(element: Element): { left: number; top: number; right: number; bottom: number } {
+    for (let node = element.parentElement; node; node = node.parentElement) {
+      const { overflowY } = getComputedStyle(node)
+      if (overflowY === 'auto' || overflowY === 'scroll') return node.getBoundingClientRect()
+    }
+    return { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
+  }
+
+  /** The box around the parts of a range on its first line. */
+  function firstLine(range: Range): { left: number; top: number; width: number } | undefined {
+    const rects = [...(range.getClientRects?.() ?? [])].filter((r) => r.width && r.height)
+    if (!rects.length) return undefined
+    const top = Math.min(...rects.map((r) => r.top))
+    const line = rects.filter((r) => r.top < top + rects[0].height / 2 + 1 || r.top <= top + 4)
+    const left = Math.min(...line.map((r) => r.left))
+    return { left, top, width: Math.max(...line.map((r) => r.right)) - left }
+  }
+
   /**
-   * Put the button at the formula's bottom right corner, measured on the ink rather than its line
-   * box: beside a display formula, which has room to its right, and just under an inline one, so
-   * it doesn't cover the words after it.
+   * Place the button by the formula's ink, not its line box. A display formula has room to its
+   * right, so the button sits there, centred on its height. An inline formula gets it floating
+   * just above, centred, like the Reply button on a selection, or below when there's no room
+   * above; either way it stays inside the scrolling area.
    */
   function place() {
     if (!formula?.isConnected) {
@@ -50,9 +75,20 @@
     range.selectNodeContents(formula.querySelector('.katex-html') ?? formula)
     // jsdom has no layout for ranges.
     const rect = range.getBoundingClientRect?.() ?? formula.getBoundingClientRect()
-    beside = !!formula.closest('.katex-display')
-    x = Math.min(rect.right + (beside ? 4 : 0), window.innerWidth - 4)
-    y = rect.bottom + (beside ? 0 : 2)
+    const bounds = boundsOf(formula)
+    const clampX = (left: number) => Math.min(Math.max(left, bounds.left + 4), bounds.right - SIZE - 4)
+    if (formula.closest('.katex-display') && rect.right + WIDE_GAP + SIZE <= bounds.right - 4) {
+      x = rect.right + WIDE_GAP
+      y = rect.top + rect.height / 2 - SIZE / 2
+      up = false
+      return
+    }
+    // A long inline formula may wrap: the button goes above its first line.
+    const first = firstLine(range) ?? rect
+    x = clampX(first.left + first.width / 2 - SIZE / 2)
+    const above = first.top - GAP - SIZE
+    up = above >= bounds.top + 4
+    y = up ? above : rect.bottom + GAP
   }
 
   function onPointerOver(event: PointerEvent) {
@@ -109,7 +145,7 @@
     bind:this={button}
     type="button"
     class="icon-button math-copy"
-    class:beside
+    class:up
     style:left="{x}px"
     style:top="{y}px"
     aria-label={copied ? 'Copied' : 'Copy LaTeX'}
@@ -134,11 +170,9 @@
     z-index: 40;
     display: grid;
     place-items: center;
-    width: 1.4rem;
-    height: 1.4rem;
+    width: 22px;
+    height: 22px;
     padding: 0;
-    /* Hangs under the formula, lined up with its right edge. */
-    transform: translateX(-100%);
     border: 1px solid var(--border);
     border-radius: 0.35rem;
     background: var(--surface);
@@ -146,10 +180,6 @@
     box-shadow: 0 2px 6px rgb(0 0 0 / 0.12);
     cursor: pointer;
     animation: appear 0.12s ease-out;
-  }
-  /* Beside a display formula, its bottom edge sits on the formula's. */
-  .math-copy.beside {
-    transform: translateY(-100%);
   }
   .math-copy:hover {
     color: inherit;
@@ -167,6 +197,10 @@
   /* The tooltip goes below and lines up with the button's right edge (app.css); keep it clear of the button. */
   .math-copy > .tip {
     top: calc(100% + 0.3rem);
+  }
+  .math-copy.up > .tip {
+    top: auto;
+    bottom: calc(100% + 0.3rem);
   }
   @keyframes appear {
     from {
