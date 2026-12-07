@@ -350,7 +350,11 @@ async def test_hints_are_offered_without_documents_and_invalid_ones_go_back(tmp_
     request = AskRequest(topic="Calc", messages=[Turn(role="user", text="Hints?")])
     events = [e async for e in stream_answer(client, request, empty)]
 
-    assert [t["name"] for t in client.requests[0]["tools"]] == ["show_hints", "make_quiz"]
+    assert [t["name"] for t in client.requests[0]["tools"]] == [
+        "show_hints",
+        "make_quiz",
+        "code_execution",
+    ]
     assert client.requests[1]["messages"][-1]["content"][0]["is_error"]
     assert [e["type"] for e in events] == ["hints", "done"]
 

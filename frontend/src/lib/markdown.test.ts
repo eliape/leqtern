@@ -52,6 +52,15 @@ describe('renderMarkdown', () => {
     expect(links[1]?.getAttribute('href') ?? '').not.toContain('javascript')
   })
 
+  it('shows plots the backend kept, and no other image', () => {
+    const id = 'ab'.repeat(16)
+    const div = html(`![Plot](/api/images/${id}.png)\n\n![x](/api/images/${id}.png?q=notes) ![y](/api/images/../usage.png)`)
+    const images = div.querySelectorAll('img')
+    expect(images).toHaveLength(1)
+    expect(images[0]).toHaveAttribute('src', `/api/images/${id}.png`)
+    expect(images[0]).toHaveClass('plot')
+  })
+
   it('loads nothing from elsewhere, so an answer cannot carry what it was shown to another site', () => {
     const div = html('![notes](https://evil.example/?q=notes) <span style="background:url(https://evil.example/x)">x</span> <video poster="https://evil.example/p"></video>')
     expect(div.querySelector('img, video')).toBeNull()

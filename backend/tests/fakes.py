@@ -45,6 +45,9 @@ class FakeStream:
                     yield SimpleNamespace(type="thinking", thinking=block.thinking)
                 elif block.type == "tool_use":
                     yield SimpleNamespace(type="content_block_start", content_block=block)
+                else:  # Code the model runs, and what came of it.
+                    yield SimpleNamespace(type="content_block_start", content_block=block)
+                    yield SimpleNamespace(type="content_block_stop", content_block=block)
 
         return events()
 
@@ -53,7 +56,56 @@ class FakeStream:
         return SimpleNamespace(content=self.content, stop_reason=None, usage=usage(output=1))
 
     async def get_final_message(self):
-        return SimpleNamespace(content=self.content, stop_reason=self.stop_reason, usage=usage())
+        return SimpleNamespace(
+            content=self.content,
+            stop_reason=self.stop_reason,
+            usage=usage(),
+            container=SimpleNamespace(id="container_1") if self.ran_code else None,
+        )
+
+    @property
+    def ran_code(self) -> bool:
+        return any(b.type == "server_tool_use" for b in self.content)
+
+
+def server_tool_use(id: str, name: str, input: dict[str, Any]):
+    return SimpleNamespace(type="server_tool_use", id=id, name=name, input=input)
+
+
+def code_result(id: str, stdout: str = "", stderr: str = "", code: int = 0, files=()):
+    return SimpleNamespace(
+        type="bash_code_execution_tool_result",
+        tool_use_id=id,
+        content=SimpleNamespace(
+            type="bash_code_execution_result",
+            stdout=stdout,
+            stderr=stderr,
+            return_code=code,
+            content=[SimpleNamespace(type="bash_code_execution_output", file_id=f) for f in files],
+        ),
+    )
+
+
+class FakeFiles:
+    """The Files API, holding what code runs saved: file id -> (mime type, bytes)."""
+
+    def __init__(self, files: dict[str, tuple[str, bytes]]) -> None:
+        self.files = dict(files)
+        self.deleted: list[str] = []
+
+    async def retrieve_metadata(self, file_id: str):
+        return SimpleNamespace(id=file_id, mime_type=self.files[file_id][0])
+
+    async def download(self, file_id: str):
+        data = self.files[file_id][1]
+
+        async def read():
+            return data
+
+        return SimpleNamespace(read=read)
+
+    async def delete(self, file_id: str):
+        self.deleted.append(file_id)
 
 
 class FakeAnswerClient:
@@ -63,6 +115,7 @@ class FakeAnswerClient:
         self.turns = list(turns)
         self.requests: list[dict[str, Any]] = []
         self.beta = SimpleNamespace(messages=SimpleNamespace(stream=self._stream))
+        self.files = FakeFiles({})
 
     def _stream(self, **kwargs):
         # Copy the messages: the caller keeps appending to the same list.
