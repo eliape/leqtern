@@ -12,6 +12,7 @@
   import { ASK_ICON, QUIZ_ICON, SOCRATIC_ICON } from './lib/modes'
   import { currentEntry, fromIndex, type ReadingSpot } from './lib/outline'
   import OutlinePanel from './lib/OutlinePanel.svelte'
+  import MathCopy from './lib/MathCopy.svelte'
   import { isPdfFile } from './lib/pages'
   import { savedTool, saveTool, type Tool } from './lib/tools'
   import SettingsDialog from './lib/SettingsDialog.svelte'
@@ -826,6 +827,7 @@
     onopenprofile={(id) => (profileTopicId = id)}
     onopenflashcards={(id) => (deckTopicId = id)}
   />
+  <MathCopy />
   {#if settingsOpen}<SettingsDialog {workspace} onclose={() => (settingsOpen = false)} />{/if}
   {#if profileTopic}<TopicProfileDialog topic={profileTopic} onclose={() => (profileTopicId = undefined)} />{/if}
   {#if making && workspace.topics.some((t) => t.id === making?.topicId)}
