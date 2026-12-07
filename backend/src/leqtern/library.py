@@ -161,7 +161,10 @@ def _drawings(path: Path, pages: list[int]) -> set[int]:
                                 found.add(n)
                                 break
                             continue
-                        left, bottom, right, top = obj.get_pos()
+                        try:
+                            left, bottom, right, top = obj.get_bounds()
+                        except pdfium.PdfiumError:
+                            continue  # a picture pdfium can't place; look at the others
                         if (right - left) * (top - bottom) / area >= MIN_PICTURE_SHARE:
                             found.add(n)
                             break

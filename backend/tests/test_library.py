@@ -43,6 +43,14 @@ async def test_renders_pages_as_jpeg(library) -> None:
     assert image[:3] == b"\xff\xd8\xff"
 
 
+async def test_finds_pictures_and_drawings(library) -> None:
+    # Page 2 has a picture (an image object, which once crashed the lookup), page 3 a line
+    # drawing, page 1 only text.
+    pages = [filler(f"circuits {n}") for n in range(1, 4)]
+    doc = await library.add(make_pdf(pages, drawn={3}, pictured={2}), "circuits.pdf")
+    assert await library.drawings(doc.id, [1, 2, 3]) == {2, 3}
+
+
 def test_garbled_text_is_mostly_unreadable_characters() -> None:
     assert garbled("��� ab")
     assert not garbled("An ordinary sentence.")
