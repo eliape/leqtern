@@ -167,6 +167,13 @@ describe('renderMaths', () => {
     expect(html).toContain('</span>ok?')
   })
 
+  it('sets quotes inline and leaves a formula cut off mid-way as text', () => {
+    const html = renderMaths('so $$E = mc^2$$ and $E_n = \\hbar', { inline: true })
+    expect(html).not.toContain('math-display')
+    expect(html).toContain('class="katex"')
+    expect(html).toContain('and $E_n = \\hbar')
+  })
+
   it('keeps prices as text', () => {
     expect(renderMaths('costs $5 and $10')).toBe('costs $5 and $10')
   })
