@@ -355,6 +355,51 @@ async def test_hints_are_offered_without_documents_and_invalid_ones_go_back(tmp_
     assert [e["type"] for e in events] == ["hints", "done"]
 
 
+async def test_hints_end_in_the_solution_and_ones_giving_the_answer_away_go_back_once(
+    topic,
+) -> None:
+    leaky = {"hints": ["Use Bayes.", "So $p = 3/8$."], "solution": "Full", "answer": "$p=3/8$"}
+    fixed = {"hints": ["Use Bayes.", "Normalise."], "solution": "Full", "answer": "$p=3/8$"}
+    client = FakeAnswerClient(
+        [
+            ([tool_use("h1", "show_hints", leaky)], "tool_use"),
+            ([tool_use("h2", "show_hints", fixed)], "tool_use"),
+        ]
+    )
+    request = AskRequest(topic="Calc", messages=[Turn(role="user", text="Compute it")])
+    events = [e async for e in stream_answer(client, request, topic)]
+
+    error = client.requests[1]["messages"][-1]["content"][0]
+    assert error["is_error"] and "hint 2" in error["content"]
+    [shown] = [e for e in events if e["type"] == "hints"]
+    assert shown["hints"] == ["Use Bayes.", "Normalise.", "Full"] and shown["solution"]
+    sent = build_messages(
+        AskRequest(
+            topic="Calc",
+            messages=[
+                Turn(role="user", text="Compute it"),
+                Turn(role="assistant", text="", hints=Hints(items=shown["hints"], solution=True)),
+                Turn(role="user", text="Why?"),
+            ],
+        )
+    )[1]["content"][0]["text"]
+    assert "the last is the full solution" in sent
+
+
+async def test_a_second_leaky_set_of_hints_is_shown_rather_than_sent_back_again(topic) -> None:
+    leaky = {"hints": ["It is 420."], "solution": "420", "answer": "x = 420"}
+    client = FakeAnswerClient(
+        [
+            ([tool_use("h1", "show_hints", leaky)], "tool_use"),
+            ([tool_use("h2", "show_hints", leaky)], "tool_use"),
+        ]
+    )
+    request = AskRequest(topic="Calc", messages=[Turn(role="user", text="Compute it")])
+    events = [e async for e in stream_answer(client, request, topic)]
+    assert [e["type"] for e in events] == ["hints", "done"]
+    assert len(client.requests) == 2
+
+
 def test_a_question_carries_the_quiz_question_or_hint_on_show() -> None:
     request = AskRequest(
         topic="Calc",
@@ -421,6 +466,25 @@ async def test_a_quiz_asked_for_in_the_chat_is_shown_and_ends_the_answer(topic) 
     assert sent[2]["content"][0]["text"].startswith("[Quiz results]")
 
 
+async def test_a_quiz_whose_right_answer_is_clearly_longest_goes_back_once(topic) -> None:
+    long = written_quiz_input()
+    long["questions"][0]["answer"] = "2x, by the power rule applied to the square"
+    client = FakeAnswerClient(
+        [
+            ([tool_use("q1", "make_quiz", long)], "tool_use"),
+            ([tool_use("q2", "make_quiz", written_quiz_input())], "tool_use"),
+        ]
+    )
+    request = AskRequest(topic="Calc", messages=[Turn(role="user", text="Quiz me")])
+    events = [e async for e in stream_answer(client, request, topic)]
+
+    error = client.requests[1]["messages"][-1]["content"][0]
+    assert error["is_error"] and "question 1" in error["content"]
+    [quiz] = [e for e in events if e["type"] == "quiz"]
+    [question] = quiz["quiz"]["questions"]
+    assert question["choices"][question["answer"]] == "2x"
+
+
 async def test_no_quiz_in_a_socratic_session(topic) -> None:
     client = FakeAnswerClient(
         [
@@ -456,3 +520,24 @@ def test_search_counts_each_documents_words_once(monkeypatch):
     second = tools.search_pages([doc], ["derivative"], "derivative")
     assert first == second and first
     assert len(calls) == counted  # the pages were not split into words again
+
+
+def test_longest_right_ignores_latex_dressing_and_small_gaps():
+    from leqtern.quiz import WrittenQuiz, longest_right
+
+    quiz = written_quiz_input()
+    quiz["questions"][0]["answer"] = "$\\frac{\\hbar}{2}$"
+    assert longest_right(WrittenQuiz.model_validate(quiz)) == []
+    quiz["questions"][0]["answer"] = "2x, since the power rule brings the 2 down"
+    assert longest_right(WrittenQuiz.model_validate(quiz)) == [1]
+
+
+def test_giveaways_match_the_result_however_it_is_spaced():
+    from leqtern.hints import HintsInput, giveaways
+
+    hints = HintsInput(
+        hints=["Think of Bayes.", "The peak is at \\left( 3/8 \\right)", "p= 3 / 8"],
+        answer="$p = 3/8$",
+    )
+    assert giveaways(hints) == [2, 3]
+    assert giveaways(HintsInput(hints=["Any"], answer="")) == []

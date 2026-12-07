@@ -7,6 +7,7 @@ answers and suggests what to review, in one call.
 
 import math
 import random
+import re
 import time
 from typing import Any, Literal
 
@@ -221,6 +222,27 @@ def arrange(
             )
         )
     return Quiz(title=written.title, questions=questions)
+
+
+def shown_length(text: str) -> int:
+    """About how long an option looks once typeset: a LaTeX command counts as one symbol."""
+    return len(re.sub(r"[\s${}]", "", re.sub(r"\\[a-zA-Z]+", "x", text)))
+
+
+def longest_right(written: WrittenQuiz) -> list[int]:
+    """
+    The multiple-choice questions (numbered from 1) whose right answer is clearly longer
+    than every wrong one, so that its length gives it away.
+    """
+    flagged = []
+    for n, q in enumerate(written.questions, 1):
+        wrong = [shown_length(d.text) for d in q.distractors if d.text.strip()]
+        if q.kind != "choice" or not wrong:
+            continue
+        right, longest = shown_length(q.answer), max(wrong)
+        if right > 1.3 * longest and right - longest >= 10:
+            flagged.append(n)
+    return flagged
 
 
 def capped(written: list[WrittenQuestion], share: float = MAX_TYPED_SHARE) -> list[WrittenQuestion]:
