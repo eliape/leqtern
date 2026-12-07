@@ -16,7 +16,8 @@
   import QuizCard from './QuizCard.svelte'
   import HintDeck from './HintDeck.svelte'
   import { streamFade } from './streamFade'
-  import { imageFiles, MAX_PASTED, readPastedImage } from './pasted'
+  import { fullImage, imageFiles, MAX_PASTED, readPastedImage } from './pasted'
+  import ImagePreview from './ImagePreview.svelte'
   import { newId } from './saving'
   import { ongoing, sourceStep, stepLabel } from './steps'
   import { type Chat, type ChatMessage, chatOf, chatTitle, type Topic, type Workspace } from './workspace.svelte'
@@ -358,6 +359,9 @@
     if (topic && workspace.retry(topic.id, answerId)) send()
   }
 
+  /** A pasted image shown full size, over everything. */
+  let preview: string | undefined = $state()
+
   /** Add pasted or dropped images to the next question; text in the same paste goes in as usual. */
   async function attachImages(files: File[]) {
     if (!topic || !files.length) return
@@ -393,6 +397,8 @@
 </script>
 
 <svelte:document onselectionchange={placeReply} />
+
+{#if preview}<ImagePreview src={preview} onclose={() => (preview = undefined)} />{/if}
 
 <svelte:window
   onresize={() => (width = clampWidth(width))}
@@ -476,7 +482,11 @@
             {#if message.quote}<blockquote class="quoted">{message.quote}</blockquote>{/if}
             {#if message.images?.length}
               <div class="pasted small">
-                {#each message.images as image (image.id)}<img src={image.thumbnail} alt="Pasted" />{/each}
+                {#each message.images as image (image.id)}
+                  <button type="button" class="pasted-image" aria-label="Show the image" onclick={() => (preview = fullImage(image))}>
+                    <img src={image.thumbnail} alt="Pasted" />
+                  </button>
+                {/each}
               </div>
             {/if}
             {#if message.context && pointedAt(message.context)}
@@ -656,7 +666,9 @@
           <div class="pasted" aria-label="Images attached to your question">
             {#each topic.images as image (image.id)}
               <div class="pasted-image">
-                <img src={image.thumbnail} alt="Pasted" />
+                <button type="button" class="show" aria-label="Show the image" onclick={() => (preview = fullImage(image))}>
+                  <img src={image.thumbnail} alt="Pasted" />
+                </button>
                 <button
                   type="button"
                   class="remove"
@@ -1404,6 +1416,7 @@
     color: var(--muted);
   }
   .chip.small {
+    max-width: 100%;
     margin-bottom: 0.375rem;
     font-size: 0.8rem;
     white-space: normal;
@@ -1421,22 +1434,30 @@
   }
   .pasted img {
     display: block;
+    width: 3.5rem;
     height: 3.5rem;
-    max-width: 7rem;
     object-fit: cover;
+    object-position: top left;
     border: 1px solid var(--border);
     border-radius: 0.25rem;
   }
   .pasted.small {
-    justify-content: flex-end;
     margin-bottom: 0.375rem;
   }
   .pasted.small img {
-    height: 4.5rem;
-    max-width: 9rem;
+    width: 4rem;
+    height: 4rem;
   }
   .pasted-image {
     position: relative;
+  }
+  button.pasted-image,
+  .pasted-image .show {
+    display: block;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: zoom-in;
   }
   .pasted-image .remove {
     position: absolute;
