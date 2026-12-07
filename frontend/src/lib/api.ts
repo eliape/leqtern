@@ -128,14 +128,13 @@ export async function* fetchAnswer(
     buffered = done ? '' : lines.pop()!
     for (const line of lines) {
       if (!line.trim()) continue
-      const event = JSON.parse(line) as { type: string; text?: string; message?: string; hints?: unknown; solution?: unknown; quiz?: WrittenQuiz }
+      const event = JSON.parse(line) as { type: string; text?: string; message?: string; hints?: unknown; quiz?: WrittenQuiz }
       if (event.type === 'quiz' && event.quiz && Array.isArray(event.quiz.questions)) yield { type: 'quiz', quiz: event.quiz }
+      // Hints whose last card is the full solution.
+      else if (event.type === 'hints' && Array.isArray(event.hints) && (event as { solution?: unknown }).solution === true)
+        yield { type: 'hints', hints: event.hints.filter((h): h is string => typeof h === 'string'), solution: true }
       else if (event.type === 'hints' && Array.isArray(event.hints))
-        yield {
-          type: 'hints',
-          hints: event.hints.filter((h): h is string => typeof h === 'string'),
-          solution: event.solution === true,
-        }
+        yield { type: 'hints', hints: event.hints.filter((h): h is string => typeof h === 'string') }
       else if ((event.type === 'text' || event.type === 'thinking' || event.type === 'step') && event.text)
         yield { type: event.type, text: event.text }
       else if (event.type === 'error') throw new Error(event.message ?? 'Something went wrong while answering.')
