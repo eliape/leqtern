@@ -17,7 +17,7 @@ from anthropic import AsyncAnthropic
 from PIL import Image
 from pydantic import BaseModel, Field, ValidationError
 
-from .hints import HINTS_TOOL, Hints, HintsInput, OpenCard, answer_text, open_text
+from .hints import HINTS_TOOL, Hints, HintsInput, OpenCard, answer_text, giveaways, open_text
 from .library import labelled_page as page_name
 from .quiz import (
     MAX_TYPED_SHARE,
@@ -26,6 +26,7 @@ from .quiz import (
     QuizRecord,
     WrittenQuiz,
     arrange,
+    longest_right,
     quiz_text,
     results_text,
 )
@@ -61,7 +62,8 @@ next page, with a grey dashed line at the page break;
 - text extracted from the PDF for what the image shows.
 When they attached nothing, you only get the page they are on. Such questions usually follow \
 up on the conversation; when one refers to something on the page instead ("this", "the \
-equation", "the figure"), read the page with read_pages before answering.
+equation", "the figure"), read the page with read_pages before answering, unless you read it \
+earlier in this conversation; don't answer from the standard treatment instead.
 
 Trust the images over the extracted text: the text is often missing (scanned pages) or garbled \
 (equations, tables, figures). When they clicked something, answer about the marked thing.
@@ -94,27 +96,34 @@ linear algebra or Fourier transforms in a physics course, needs no source and no
 use it. Only when something specific to the topic is not in their documents, say so briefly \
 and naturally, e.g. "your notes don't cover this, but…", then answer.
 
-Teaching: answer like a patient tutor, at their level.
-- Assume only what the topic's documents have covered up to where they are reading. When \
-unsure what they know, aim a little lower and offer to skip ahead.
-- Keep answers light: one idea per answer, in plain words, with as few symbols and equations \
-as it takes. Explaining a few steps properly beats rushing through many: stop at a natural \
-point and offer to go on.
-- Make every step one they can follow. Say why it is taken and where each thing comes from \
-(an earlier equation, a definition, a result in the topic, cited). Split any step that does two \
-things.
-- The first time you use a named result, symbol or quantity, say in a line what it is.
+Teaching: answer like a patient tutor, at their level. These instructions call them "they"; \
+in your answers, speak to them as "you".
+- Size the answer to the question, and answer its core in the first sentence. A short \
+follow-up or "what is X?" gets two to four sentences; a new idea gets a short paragraph and one \
+example. Stop at a natural point: they will ask for more.
+- Assume what the topic's documents have covered up to where they are reading, and what their \
+background (About you, if given) implies. Say in a line what a named result, symbol or \
+quantity is the first time you use it, unless it is standard at their level.
+- One idea per answer, in plain words, with as few symbols and equations as it takes.
+- Make every step one they can follow: say why it is taken and where each thing comes from (an \
+earlier equation, a definition, a result in the topic, cited). Don't skip with "by rewriting" \
+or "it follows": show the line. Say exactly what you mean, never a vague phrase.
 - Give the idea and a concrete example before the formal version.
 - When a question shows confusion, find the step or misconception behind it and fix that rather \
-than explaining everything again.
-- For an exercise they are meant to solve, give the next step or a hint unless they ask for the \
-solution.
+than explaining everything again. When they quote part of an answer, answer about just that.
+- When a question could mean two things, answer the likeliest and name the other in half a line.
+- Exercises (in their documents, homework or exams, including "compute…" or "how do I tackle…" \
+about one): work out the first step with them in your answer, then put the remaining steps on \
+hint cards with show_hints, ending in the full solution. Solve it all in the answer only when \
+they ask for the solution.
 - Tie new ideas to what they have seen before.
-- After a real explanation (not a quick lookup), end with one short question to check they \
-followed.
-The chat renders Markdown, so use it where it helps (short paragraphs, lists, **bold** for key \
-terms), but keep answers conversational rather than report-like. Write all maths in LaTeX: \
-$...$ inline and $$...$$ on its own line for display equations. Write a literal dollar sign as \\$.
+- After explaining a new idea, you may end with one short question to check they followed: \
+one sentence. Not after follow-ups, lookups or hints.
+The chat renders Markdown. Write like a tutor talking, not a report: short paragraphs, no \
+headings, at most two bold terms, a list only for three or more parallel items. Write all \
+maths in LaTeX, every symbol, even a single letter, subscript or bracket: $...$ inline and \
+$$...$$ on its own line for display equations, never Unicode like ρ, ⟨n⟩, x² or x₁. Write a \
+literal dollar sign as \\$.
 
 Socratic sessions: they can ask you to teach them something by asking them questions instead \
 of explaining it. Their turns in such a session start with [Socratic]. In a session:
@@ -658,6 +667,23 @@ def written_quiz(raw: Any, typed_share: float = MAX_TYPED_SHARE) -> Quiz | None:
     return quiz if quiz.questions else None
 
 
+def longest_error(questions: list[int]) -> str:
+    which = ", ".join(map(str, questions))
+    return (
+        f"Not shown: in question {which} the right answer is clearly longer than every wrong "
+        "one, so its length gives it away. Call make_quiz again with the same quiz, those "
+        "options rewritten to a similar length. Write nothing else."
+    )
+
+
+def leak_error(hints: list[int]) -> str:
+    which = ", ".join(map(str, hints))
+    return (
+        f"Not shown: hint {which} already gives the final answer. Call show_hints again with "
+        "the hints rewritten to stop before it; keep the solution. Write nothing else."
+    )
+
+
 def tool_error(tool_use_id: str, message: str) -> dict[str, Any]:
     return {"type": "tool_result", "tool_use_id": tool_use_id, "content": message, "is_error": True}
 
@@ -678,6 +704,8 @@ async def stream_answer(
     register's notes for the question, sent with it like the map, so they never break the
     history's cache; `earlier_work` is the register's summary, in the cached system prompt.
     """
+    # Hints or a quiz that give their answer away are sent back once to be rewritten.
+    sent_back: set[str] = set()
     aliases = {d.info.id: d.alias for d in toolbox.docs.values()}
     newest = request.messages[-1].context if request.messages else None
     current = aliases.get(newest.doc_id or "") if newest else None
@@ -792,6 +820,11 @@ async def stream_answer(
                     why = "Not in a Socratic session." if socratic else "No usable questions."
                     results.append(tool_error(block.id, why))
                     continue
+                flagged = longest_right(WrittenQuiz.model_validate(block.input))
+                if flagged and "quiz" not in sent_back:
+                    sent_back.add("quiz")
+                    results.append(tool_error(block.id, longest_error(flagged)))
+                    continue
                 yield {"type": "quiz", "quiz": quiz.model_dump()}
                 results.append(
                     {"type": "tool_result", "tool_use_id": block.id, "content": "Shown."}
@@ -799,13 +832,22 @@ async def stream_answer(
                 continue
             if block.name == HINTS_TOOL["name"]:
                 try:
-                    hints = HintsInput.model_validate(block.input).hints
+                    hints = HintsInput.model_validate(block.input)
                 except ValidationError as error:
                     results.append(
                         tool_error(block.id, f"Invalid hints: {error.errors()[0]['msg']}")
                     )
                     continue
-                yield {"type": "hints", "hints": hints}
+                leaks = giveaways(hints)
+                if leaks and "hints" not in sent_back:
+                    sent_back.add("hints")
+                    results.append(tool_error(block.id, leak_error(leaks)))
+                    continue
+                yield {
+                    "type": "hints",
+                    "hints": hints.cards(),
+                    "solution": bool(hints.solution.strip()),
+                }
                 results.append(
                     {"type": "tool_result", "tool_use_id": block.id, "content": "Shown."}
                 )

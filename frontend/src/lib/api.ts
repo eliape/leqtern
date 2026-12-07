@@ -89,11 +89,16 @@ export type AskRequest = {
  */
 export type AnswerEvent =
   | { type: 'text' | 'thinking' | 'step'; text: string }
-  | { type: 'hints'; hints: string[] }
+  | { type: 'hints'; hints: string[]; solution?: boolean }
   | { type: 'quiz'; quiz: WrittenQuiz }
 
 /** Hints the model showed for an exercise, and how many of them the reader has turned over. */
-export type Hints = { items: string[]; revealed: number }
+export type Hints = {
+  items: string[]
+  revealed: number
+  /** Whether the last card is the full solution rather than a hint. */
+  solution?: boolean
+}
 
 /** Something that streams an answer. `fetchAnswer` is the real one; tests pass fakes. */
 export type AnswerStream = (request: AskRequest, signal?: AbortSignal) => AsyncIterable<AnswerEvent>
@@ -123,10 +128,14 @@ export async function* fetchAnswer(
     buffered = done ? '' : lines.pop()!
     for (const line of lines) {
       if (!line.trim()) continue
-      const event = JSON.parse(line) as { type: string; text?: string; message?: string; hints?: unknown; quiz?: WrittenQuiz }
+      const event = JSON.parse(line) as { type: string; text?: string; message?: string; hints?: unknown; solution?: unknown; quiz?: WrittenQuiz }
       if (event.type === 'quiz' && event.quiz && Array.isArray(event.quiz.questions)) yield { type: 'quiz', quiz: event.quiz }
       else if (event.type === 'hints' && Array.isArray(event.hints))
-        yield { type: 'hints', hints: event.hints.filter((h): h is string => typeof h === 'string') }
+        yield {
+          type: 'hints',
+          hints: event.hints.filter((h): h is string => typeof h === 'string'),
+          solution: event.solution === true,
+        }
       else if ((event.type === 'text' || event.type === 'thinking' || event.type === 'step') && event.text)
         yield { type: event.type, text: event.text }
       else if (event.type === 'error') throw new Error(event.message ?? 'Something went wrong while answering.')

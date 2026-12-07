@@ -862,7 +862,7 @@ export class Workspace {
             continue
           }
           stopThinking()
-          if (event.type === 'hints') answer.hints = { items: event.hints, revealed: 0 }
+          if (event.type === 'hints') answer.hints = { items: event.hints, revealed: 0, solution: event.solution }
           else if (event.type === 'quiz') answer.quiz = { ...event.quiz, picked: event.quiz.questions.map(() => null) }
           else if (event.type === 'text') answer.text += event.text
           else answer.steps = [...(answer.steps ?? []), event.text]
