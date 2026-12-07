@@ -556,7 +556,7 @@
     const ready = (panes[docId]?.capture(pick) ?? Promise.resolve(undefined)).then(
       (captured) => captured && { ...captured, docId, docName: picked.name },
     )
-    const where = `p. ${pick.page} of ${picked.name}`
+    const where = `p. ${pick.page} of ${workspace.docName(docId)}`
     const about = pick.selection ? `Your selection on ${where}` : `The spot you right-clicked on ${where}`
     making = { topicId: topic.id, source: { kind: 'pick', context, ready }, about }
   }
@@ -970,19 +970,19 @@
         {@const d = workspace.docs[id]}
         {@const failed = workspace.pdfErrors[id]}
         {#if d && (failed || !d.data)}
-          <div class="tabpanel" class:active={id === doc?.id} inert={id !== doc?.id} role="tabpanel" aria-label={d.name}>
+          <div class="tabpanel" class:active={id === doc?.id} inert={id !== doc?.id} role="tabpanel" aria-label={workspace.docName(id)}>
             <div class="empty">
               {#if failed}
                 <p>{failed}</p>
                 <button type="button" onclick={() => workspace.retryPdf(id)}>Try again</button>
                 <p class="hint">The PDF stays in the topic. To take it out, delete it from the topic's sources.</p>
               {:else}
-                <p class="hint">Opening {d.name}…</p>
+                <p class="hint">Opening {workspace.docName(id)}…</p>
               {/if}
             </div>
           </div>
         {:else if d?.data}
-          <div class="tabpanel" class:active={id === doc?.id} inert={id !== doc?.id} role="tabpanel" aria-label={d.name}>
+          <div class="tabpanel" class:active={id === doc?.id} inert={id !== doc?.id} role="tabpanel" aria-label={workspace.docName(id)}>
             <DocPane
               bind:this={panes[id]}
               data={d.data}
@@ -1017,7 +1017,7 @@
                 // A PDF the backend has (and may have indexed) stays in its topic; one that never got
                 // that far, like a file that isn't a PDF after all, is taken out again.
                 if (workspace.indexing[id]?.serverId) {
-                  workspace.pdfFailed(id, `Could not show ${d.name}. It may be damaged or password-protected.`)
+                  workspace.pdfFailed(id, `Could not show ${workspace.docName(id)}. It may be damaged or password-protected.`)
                 } else {
                   error = `Could not open ${d.name}. Is it a valid PDF?`
                   workspace.removeDoc(id)

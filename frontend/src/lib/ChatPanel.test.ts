@@ -448,7 +448,7 @@ describe('ChatPanel', () => {
     chatOf(topic).messages.push({ id: 'a', role: 'assistant', text: 'Here.', status: 'done', steps: ['Read notes.pdf, pp. 5–6'] })
     const steps = await panel.findByRole('list', { name: 'Looked up' })
     expect(steps.textContent).toContain('Read Lecture 4: Circuits')
-    await fireEvent.click(within(steps).getByRole('button', { name: 'notes.pdf, pp. 5–6' }))
+    await fireEvent.click(within(steps).getByRole('button', { name: 'Lecture 4: Circuits, pp. 5–6' }))
     expect(onreveal).toHaveBeenLastCalledWith({ docId: notes, page: 5 })
   })
 

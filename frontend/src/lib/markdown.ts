@@ -67,6 +67,8 @@ export type CitableDocs = {
   aliases?: Record<string, string>
   /** The PDF a citation with only a page, like "(p. 12)", is about: the one the question was asked in. */
   current?: string
+  /** What the reader calls each PDF (its title, by the Source names setting), shown in place of its file name. */
+  titles?: Record<string, string>
 }
 
 /**
@@ -162,8 +164,10 @@ export function linkCitations(root: HTMLElement, docs: CitableDocs) {
       const doc = key ? (byName.get(key) ?? byAlias.get(key)!) : docs.current!
       const page = namedPage ?? alonePage
       const end = namedEnd ?? aloneEnd
-      // An alias means nothing to the reader, so the link shows the PDF's name instead.
-      const shown = key && byAlias.has(key) && !byName.has(key) ? doc + whole.slice(name.length) : whole
+      // The link shows the PDF as the reader knows it: its title, or its name in place of an alias.
+      const title = docs.titles?.[doc]
+      const label = !key ? '' : title ?? (byAlias.has(key) && !byName.has(key) ? doc : name)
+      const shown = key ? label + whole.slice(name.length) : whole
       pieces.push(text.slice(at, match.index))
       // A link, so it wraps with the sentence like text; the chat handles its click.
       const link = document.createElement('a')
@@ -172,9 +176,9 @@ export function linkCitations(root: HTMLElement, docs: CitableDocs) {
       link.dataset.doc = doc
       link.dataset.page = page
       if (end && Number(end) > Number(page)) link.dataset.end = end
-      link.title = `Show ${doc}, p. ${page}`
+      link.title = `Show ${title ?? doc}, p. ${page}`
       // Non-breaking spaces keep "p. 41" with its PDF's name when the line wraps.
-      const lead = key ? shown.length - (whole.length - name.length) : 0
+      const lead = label.length
       link.textContent = shown.slice(0, lead) + shown.slice(lead).replace(/\s+/g, '\u00a0')
       pieces.push(link)
       at = match.index + whole.length
@@ -182,7 +186,7 @@ export function linkCitations(root: HTMLElement, docs: CitableDocs) {
     pieces.push(text.slice(at))
     node.replaceWith(...pieces)
   }
-  iconCitations(root)
+  iconCitations(root, docs.titles)
 }
 
 /** One cited place: a PDF by name, its first page and, for a range, its last. */
@@ -198,7 +202,7 @@ export const BOOK_ICON =
  * beside it, hidden, so copying the answer keeps it.
  * A citation written into the sentence itself ("see book.pdf, p. 41") stays a text link.
  */
-function iconCitations(root: HTMLElement) {
+function iconCitations(root: HTMLElement, titles?: Record<string, string>) {
   const done = new Set<Element>()
   for (const first of root.querySelectorAll<HTMLAnchorElement>('a.citation')) {
     if (done.has(first)) continue
@@ -236,7 +240,7 @@ function iconCitations(root: HTMLElement) {
     icon.dataset.doc = cites[0].doc
     icon.dataset.page = String(cites[0].page)
     icon.dataset.cites = JSON.stringify(cites)
-    icon.setAttribute('aria-label', cites.map((c) => citeLabel(c)).join('; '))
+    icon.setAttribute('aria-label', cites.map((c) => citeLabel(c, titles?.[c.doc])).join('; '))
     icon.insertAdjacentHTML('beforeend', BOOK_ICON)
     // Hidden text for copying, where the citation was. The icon and the full stop before it never
     // wrap apart, nor away from the word before them (a word joiner).

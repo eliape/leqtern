@@ -143,7 +143,8 @@
   /** The chip's name, with the PDF's name when the topic has several. */
   function chipName(context: PageContext) {
     const several = (topic?.docIds.length ?? 0) > 1
-    return several ? `${contextLabel(context)} · ${context.docName}` : contextLabel(context)
+    const name = workspace.docName(context.docId) || context.docName
+    return several ? `${contextLabel(context)} · ${name}` : contextLabel(context)
   }
 
   /**
@@ -247,6 +248,11 @@
   /** The topic's PDF names, so answers' citations of them become links. */
   let docNames = $derived(topic?.docIds.map((id) => workspace.docs[id]?.name).filter((n): n is string => !!n) ?? [])
 
+  /** Each PDF's name as the reader sees it, for citations' text. */
+  let titles = $derived(
+    Object.fromEntries((topic?.docIds ?? []).filter((id) => workspace.docs[id]).map((id) => [workspace.docs[id].name, workspace.docName(id)])),
+  )
+
   // The backend calls the uploaded PDFs D1, D2, … in tab order, and the model sometimes cites them that way.
   let aliases = $derived(
     Object.fromEntries(
@@ -260,7 +266,7 @@
   function citable(index: number): CitableDocs {
     const asked = chat?.messages.findLast((m, i) => i < index && m.role === 'user')?.context?.docName
     const current = asked && docNames.includes(asked) ? asked : docNames.length === 1 ? docNames[0] : undefined
-    return { names: docNames, aliases, current }
+    return { names: docNames, aliases, current, titles }
   }
 
   /** Show the page a citation in an answer points at, in the topic's PDF of that name. */
@@ -508,7 +514,7 @@
                           data-doc={source.doc}
                           data-page={source.cites[0].page}
                           data-cites={JSON.stringify(source.cites)}
-                          aria-label={source.cites.map((c) => citeLabel(c)).join('; ')}>{@html BOOK_ICON}</button
+                          aria-label={source.cites.map((c) => citeLabel(c, id ? workspace.docName(id) : undefined)).join('; ')}>{@html BOOK_ICON}</button
                         >{/if}
                     </li>
                   {:else}

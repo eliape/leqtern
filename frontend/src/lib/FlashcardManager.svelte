@@ -196,7 +196,8 @@
     {:else}
       <ul class="cards">
         {#each shown as c (c.id)}
-          {@const label = sourceLabel(c.source)}
+          {@const sourceDoc = c.source?.doc_id && workspace.docOfServerId(topic.id, c.source.doc_id)}
+          {@const label = sourceLabel(c.source, sourceDoc ? workspace.docName(sourceDoc) : undefined)}
           {@const note = status(c)}
           <li class="row">
             {#if editingId === c.id && draft}
