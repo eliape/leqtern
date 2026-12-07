@@ -46,6 +46,13 @@ const inlineMath: TokenizerAndRendererExtension = {
 /** Inline maths longer than this many characters of LaTeX may wrap. */
 const LONG_INLINE = 24
 
+/**
+ * The one kind of image an answer may show: a plot the model drew in its sandbox, which the
+ * backend kept and put in the text. Only that exact same-origin address passes, so nothing
+ * can carry anything out in an image's address.
+ */
+export const PLOT_SRC = /^\/api\/images\/[0-9a-f]{32}\.(png|jpg)$/
+
 // Links open in a new tab: following one in place would leave the app and lose the open PDFs.
 // Nothing in an answer may load from elsewhere: text in a PDF could get the model to write an
 // image or style whose address carries what it was shown (the reader's notes, the question).
@@ -55,7 +62,19 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
     node.setAttribute('rel', 'noopener noreferrer')
   }
   if (/url\s*\(/i.test(node.getAttribute('style') ?? '')) node.removeAttribute('style')
+  // Images are dropped from the page later (keepOnlyPlots); taking the address of any but a plot
+  // here, while the HTML is still inert, means none of them is ever fetched meanwhile.
+  if (node.tagName === 'IMG' && !PLOT_SRC.test(node.getAttribute('src') ?? '')) node.removeAttribute('src')
 })
+
+function keepOnlyPlots(fragment: DocumentFragment | HTMLElement) {
+  for (const image of fragment.querySelectorAll('img')) {
+    if (PLOT_SRC.test(image.getAttribute('src') ?? '')) {
+      image.className = 'plot'
+      image.alt = 'Plot'
+    } else image.remove()
+  }
+}
 
 const marked = new Marked({ gfm: true, breaks: true, extensions: [blockMath, inlineMath] })
 
@@ -82,13 +101,13 @@ export function renderMarkdown(source: string, docs?: CitableDocs): string {
   const options = {
     ADD_TAGS: ['semantics', 'annotation'],
     ADD_ATTR: ['target', 'encoding'],
-    FORBID_TAGS: ['img', 'image', 'video', 'audio', 'source', 'picture', 'link', 'style'],
+    FORBID_TAGS: ['image', 'video', 'audio', 'source', 'picture', 'link', 'style'],
     FORBID_ATTR: ['srcset', 'background', 'poster'],
   }
-  if (!docs?.names.length) return DOMPurify.sanitize(html, options)
   const root = document.createElement('div')
   root.append(DOMPurify.sanitize(html, { ...options, RETURN_DOM_FRAGMENT: true }))
-  linkCitations(root, docs)
+  keepOnlyPlots(root)
+  if (docs?.names.length) linkCitations(root, docs)
   return root.innerHTML
 }
 

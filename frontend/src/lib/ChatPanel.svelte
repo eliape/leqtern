@@ -19,7 +19,7 @@
   import { fullImage, imageFiles, MAX_PASTED, readPastedImage } from './pasted'
   import ImagePreview from './ImagePreview.svelte'
   import { newId } from './saving'
-  import { ongoing, sourceStep, stepLabel } from './steps'
+  import { CODE_STEP, ongoing, sourceStep, stepLabel } from './steps'
   import { type Chat, type ChatMessage, chatOf, chatTitle, type Topic, type Workspace } from './workspace.svelte'
 
   type Props = {
@@ -278,6 +278,12 @@
   }
 
   function onCitationClick(event: MouseEvent) {
+    // A plot in an answer opens at full size.
+    const plot = (event.target as Element).closest<HTMLImageElement>('.markdown img.plot')
+    if (plot) {
+      preview = plot.src
+      return
+    }
     const citation = (event.target as Element).closest<HTMLElement>('.citation')
     if (!citation || !topic) return
     event.preventDefault()
@@ -526,6 +532,19 @@
                           data-cites={JSON.stringify(source.cites)}
                           aria-label={source.cites.map((c) => citeLabel(c, id ? workspace.docName(id) : undefined)).join('; ')}>{@html BOOK_ICON}</button
                         >{/if}
+                    </li>
+                  {:else if step === CODE_STEP}
+                    <!-- The code the model ran here and what it printed, folded away. -->
+                    {@const run = message.runs?.[message.steps.slice(0, i).filter((s) => s === CODE_STEP).length]}
+                    <li class="code-step">
+                      <details>
+                        <summary>
+                          <span class:thinking={running}>{stepLabel(step, running)}</span>
+                          <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+                        </summary>
+                        {#each run?.code ?? [] as code, k (k)}<pre class="code">{code}</pre>{/each}
+                        {#if run?.output.length}<pre class="code output">{run.output.join('\n')}</pre>{/if}
+                      </details>
                     </li>
                   {:else}
                     <li><span class:thinking={running && ongoing(step)}>{stepLabel(step, running)}</span></li>
@@ -1169,6 +1188,72 @@
   }
   .steps li::before {
     content: '↳ ';
+  }
+  .steps .code-step {
+    display: flex;
+  }
+  .code-step details {
+    min-width: 0;
+    flex: 1;
+  }
+  .code-step summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    padding: 0.1rem 0.3rem 0.1rem 0;
+    border-radius: var(--radius);
+    list-style: none;
+    cursor: pointer;
+    user-select: none;
+  }
+  .code-step summary::-webkit-details-marker {
+    display: none;
+  }
+  .code-step summary:hover {
+    color: CanvasText;
+  }
+  .code-step summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .code-step .chevron {
+    width: 0.75rem;
+    height: 0.75rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transition: transform 0.15s;
+  }
+  .code-step details[open] .chevron {
+    transform: rotate(90deg);
+  }
+  .code-step .code {
+    max-height: 16rem;
+    overflow: auto;
+    margin: 0.375rem 0;
+    padding: 0.5rem 0.625rem;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: CanvasText;
+    font-size: 0.75rem;
+    line-height: 1.45;
+    white-space: pre;
+  }
+  .code-step .code.output {
+    color: var(--muted);
+  }
+  /* Plots the model drew, in the answer where it made them; a click shows one at full size. */
+  .markdown :global(img.plot) {
+    display: block;
+    max-width: 100%;
+    max-height: 22rem;
+    margin: 0.5rem 0;
+    border-radius: 6px;
+    background: #fff;
+    cursor: zoom-in;
   }
 
   /* The part of an answer a question replies to, cut to three lines. */

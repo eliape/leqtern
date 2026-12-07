@@ -372,6 +372,28 @@ describe('Workspace.ask', () => {
     expect(openCard(chatOf(topic).messages)?.number).toBe(2)
   })
 
+  it('keeps the code the model ran with the step it ran under', async () => {
+    const ws = new Workspace()
+    ws.addDoc('notes.pdf', bytes(1))
+    const topic = ws.activeTopic!
+    topic.draft = 'Plot it'
+    await ws.ask(topic.id, undefined, async function* () {
+      yield { type: 'step', text: 'Running code' }
+      yield { type: 'code', code: 'print(1)' }
+      yield { type: 'code', code: 'print(2)' }
+      yield { type: 'code', output: '2' }
+      yield { type: 'text', text: 'Two.' }
+      yield { type: 'step', text: 'Running code' }
+      yield { type: 'code', output: 'done' }
+    })
+    const answer = chatOf(topic).messages[1]
+    expect(answer.steps).toEqual(['Running code', 'Running code'])
+    expect(answer.runs).toEqual([
+      { code: ['print(1)', 'print(2)'], output: ['2'] },
+      { code: [], output: ['done'] },
+    ])
+  })
+
   it('streams the answer into the chat and sends the attached context with the question', async () => {
     const ws = new Workspace()
     const doc = ws.addDoc('notes.pdf', bytes(1))

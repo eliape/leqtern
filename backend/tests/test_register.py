@@ -342,7 +342,9 @@ def test_leaving_a_discussion_notes_it_and_later_questions_get_the_notes(
 
     sent: list[object] = []
 
-    async def fake_stream(_client, _request, _toolbox, _usage, _model, notes=None, earlier_work=""):
+    async def fake_stream(
+        _client, _request, _toolbox, _usage, _model, notes=None, earlier_work="", images=None
+    ):
         sent.append(notes)
         yield {"type": "done"}
 

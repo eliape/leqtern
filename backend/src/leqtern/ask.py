@@ -11,6 +11,7 @@ import time
 import uuid
 from collections import defaultdict
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any, Literal
 
 from anthropic import AsyncAnthropic
@@ -29,6 +30,16 @@ from .quiz import (
     longest_right,
     quiz_text,
     results_text,
+)
+from .sandbox import (
+    CODE_CALLS,
+    CODE_RESULTS,
+    CODE_STEP,
+    CODE_TOOL,
+    code_of,
+    fetch_plots,
+    plot_markdown,
+    result_of,
 )
 from .tools import TOOLS, Toolbox, TopicDoc, catalogue, lookup, overview
 from .usage import UsageLog, call_from_response
@@ -194,7 +205,14 @@ they run into something they struggled with before, point it out. A note can say
 discussions it came up: a struggle that keeps coming back is where they need help most, so \
 when it comes up, slow down on that step and check they have it this time. "Got past" notes \
 are struggles they have since overcome. Bring a note up only when it helps. Notes are not \
-sources: don't cite them, and read the pages before relying on them."""
+sources: don't cite them, and read the pages before relying on them.
+
+Running code: you can run Python in a sandbox (numpy, sympy, scipy, matplotlib). Use it when it \
+helps, not by habit: to check a calculation or derivation before you give it, in answers, hints \
+and quiz answers, or to draw a plot when a picture explains better than words. To show a plot, \
+save it as a PNG at the top level of $OUTPUT_DIR; it appears in your answer where you made it, \
+so refer to it as the plot above. Keep plots simple, with labelled axes. They can open the code, \
+so don't repeat it in your answer."""
 
 # What a Socratic session's first turn asks for, when the reader typed nothing.
 SOCRATIC_START = "Start a Socratic session about what they pointed at: ask your first question."
@@ -696,6 +714,7 @@ async def stream_answer(
     model: str = MODEL,
     notes: dict[str, Any] | None = None,
     earlier_work: str = "",
+    images: Path | None = None,
 ) -> AsyncIterator[Event]:
     """
     Yield the answer as events: {"type": "text"} pieces as they arrive, {"type": "thinking"}
@@ -703,6 +722,8 @@ async def stream_answer(
     model makes, and a {"type": "quiz"} or {"type": "hints"} it shows. `notes` are the
     register's notes for the question, sent with it like the map, so they never break the
     history's cache; `earlier_work` is the register's summary, in the cached system prompt.
+    Code the model runs comes as a "Running code" step, then {"type": "code"} events with the
+    code and its output; plots it saves are kept in `images` and put in the text.
     """
     # Hints or a quiz that give their answer away are sent back once to be rewritten.
     sent_back: set[str] = set()
@@ -717,7 +738,7 @@ async def stream_answer(
         for block in (notes, topic_map):
             if block:
                 messages[-1]["content"].insert(0, block)
-    tools = [*(TOOLS if toolbox.docs else []), HINTS_TOOL, QUIZ_TOOL]
+    tools = [*(TOOLS if toolbox.docs else []), HINTS_TOOL, QUIZ_TOOL, CODE_TOOL]
     socratic = bool(request.messages) and request.messages[-1].mode == "socratic"
     parts = (
         question_parts(messages[-1]["content"], map=[topic_map], notes=[notes])
@@ -730,6 +751,10 @@ async def stream_answer(
     began = time.monotonic()
     first_text: float | None = None
     details = {**question_details(request), "question": uuid.uuid4().hex[:12]}
+    # The sandbox the code runs in, kept for the rest of the answer once the model has used it.
+    container: str | None = None
+    # Whether the newest step is a code run, so that runs in a row share one step.
+    in_run = False
 
     for n in range(MAX_ROUNDS):
         last_round = n == MAX_ROUNDS - 1
@@ -741,6 +766,8 @@ async def stream_answer(
             # Cache the conversation so far once a lookup has started, so later rounds reread
             # it cheaply. Most questions take one round, where caching it would cost 25% extra.
             options["cache_control"] = {"type": "ephemeral"}
+        if container:
+            options["container"] = container
         call_began = time.monotonic()
         # The time to the first text goes on the round it arrived in.
         text_before = first_text
@@ -761,7 +788,33 @@ async def stream_answer(
                     if event.type == "text":
                         if first_text is None:
                             first_text = time.monotonic() - began
+                        in_run = False
                         yield {"type": "text", "text": event.text}
+                    elif event.type == "content_block_start" and (
+                        event.content_block.type == "server_tool_use"
+                        and event.content_block.name in CODE_CALLS
+                        and not in_run
+                    ):
+                        in_run = True
+                        yield {"type": "step", "text": CODE_STEP}
+                    elif event.type == "content_block_stop" and (
+                        event.content_block.type == "server_tool_use"
+                        and event.content_block.name in CODE_CALLS
+                    ):
+                        code = code_of(event.content_block)
+                        if code:
+                            yield {"type": "code", "code": code}
+                    elif (
+                        event.type == "content_block_stop"
+                        and event.content_block.type in CODE_RESULTS
+                    ):
+                        output, files = result_of(event.content_block)
+                        if output:
+                            yield {"type": "code", "output": output}
+                        if files and images:
+                            for image_id in await fetch_plots(client, files, images):
+                                in_run = False
+                                yield {"type": "text", "text": plot_markdown(image_id)}
                     elif event.type == "thinking" and event.thinking:
                         yield {"type": "thinking", "text": event.thinking}
                     elif (
@@ -769,6 +822,7 @@ async def stream_answer(
                         and getattr(event.content_block, "name", None) == QUIZ_TOOL["name"]
                     ):
                         # A quiz takes a while to write: say so meanwhile.
+                        in_run = False
                         yield {"type": "step", "text": "Writing a quiz"}
             except (asyncio.CancelledError, GeneratorExit):
                 # The reader stopped the answer: leaving the stream closes it, so the model
@@ -785,6 +839,9 @@ async def stream_answer(
                     )
                 raise
             final = await stream.get_final_message()
+        sandbox = getattr(final, "container", None)
+        if sandbox:
+            container = sandbox.id
         tool_uses = [b for b in final.content if b.type == "tool_use"]
         if usage:
             usage.record(
@@ -807,6 +864,10 @@ async def stream_answer(
         if final.stop_reason == "max_tokens":
             yield {"type": "text", "text": "\n\n(The answer was cut off because it got too long.)"}
             break
+        if final.stop_reason == "pause_turn":
+            # The sandbox's turn ran long: send it back as it is and the API carries on.
+            messages.append({"role": "assistant", "content": final.content})
+            continue
         if not tool_uses:
             break
 
@@ -852,6 +913,7 @@ async def stream_answer(
                     {"type": "tool_result", "tool_use_id": block.id, "content": "Shown."}
                 )
                 continue
+            in_run = False
             yield {"type": "step", "text": toolbox.describe(block.name, block.input)}
             results.append(await lookup(toolbox, block))
         if not lookups and not any(r.get("is_error") for r in results):
