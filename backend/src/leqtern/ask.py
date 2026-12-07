@@ -41,7 +41,16 @@ from .sandbox import (
     plot_markdown,
     result_of,
 )
-from .tools import TOOLS, Toolbox, TopicDoc, catalogue, lookup, overview
+from .tools import (
+    EDIT_NOTE_TOOL,
+    TOOLS,
+    Toolbox,
+    ToolError,
+    TopicDoc,
+    catalogue,
+    lookup,
+    overview,
+)
 from .usage import UsageLog, call_from_response
 
 # The default answering model; ANSWER_MODEL in backend/.env overrides it.
@@ -98,7 +107,8 @@ at once) rather than one after another.
 Citing: cite the pages you actually read or were shown, never the index or summaries. Write \
 each citation as (file name, p. N) or (file name, pp. N–M), with the document's file name \
 exactly as the document list gives it (not its alias like D1) and PDF page numbers, e.g. \
-(book.pdf, p. 41). \
+(book.pdf, p. 41). Cite a section of the reader's notes by its heading: (note name, § heading), \
+e.g. (Formula sheet, § Fourier series). \
 Put each citation at the end of the sentence it supports, just before the full stop, not \
 gathered at the end of a paragraph; several sources for one claim go in one pair of \
 parentheses, separated by semicolons. Keep this form even when answering in another language: \
@@ -135,6 +145,14 @@ headings, at most two bold terms, a list only for three or more parallel items. 
 maths in LaTeX, every symbol, even a single letter, subscript or bracket: $...$ inline and \
 $$...$$ on its own line for display equations, never Unicode like ρ, ⟨n⟩, x² or x₁. Write a \
 literal dollar sign as \\$.
+
+Their notes: a topic can hold notes they keep, in Markdown, next to its PDFs: study guides, \
+formula sheets, plans. Use them like the other documents. Write to them with edit_note only \
+when they ask you to (make a study guide or plan, add this to my notes); otherwise you may \
+offer to. Change only what they asked for and keep their own words; to add to a note, look at \
+its outline first and put the text where it belongs. Write notes to be read later: headings, \
+short points, maths in LaTeX. To tailor a study guide or plan, use what they struggled with \
+(below) and the topic's scope. After an edit, say in a line what you changed.
 
 Socratic sessions: they can ask you to teach them something by asking them questions instead \
 of explaining it. Their turns in such a session start with [Socratic]. In a session:
@@ -258,6 +276,9 @@ class Context(BaseModel):
         default=[], description="Pages the band shows parts of; empty for the whole page"
     )
     page_texts: list[PageText] = []
+    kind: Literal["note"] | None = Field(
+        default=None, description="'note' when the question is about one of their notes"
+    )
 
 
 class PastedImage(BaseModel):
@@ -325,6 +346,11 @@ class AskRequest(BaseModel):
 def describe(context: Context, alias: str | None = None) -> str:
     """Where the question is from, in words."""
     doc = f"{context.doc_name} ({alias})" if alias else context.doc_name
+    if context.kind == "note":
+        where = f"section {context.page}, “{context.page_label or ''}”, of their note {doc}"
+        if context.selection:
+            return f"They selected this text in {where}:\n{context.selection}"
+        return f"They are reading {where}."
     where = f"{page_name(context.page, context.page_label)} of {doc}"
     if context.section:
         where += f', in "{context.section}"'
@@ -376,9 +402,23 @@ PAGE_NOT_SHOWN = (
 )
 
 
+NOTE_NOT_SHOWN = (
+    "(The note is not shown. If the question is about it, read it with read_pages, doc "
+    '"{alias}", before answering.)'
+)
+
+
 def context_blocks(context: Context) -> list[dict[str, Any]]:
     """The images and text for the question being asked now."""
     blocks: list[dict[str, Any]] = []
+    if context.kind == "note":
+        for page in context.page_texts:
+            if page.text.strip():
+                text = page.text
+                if len(text) > MAX_PAGE_TEXT:
+                    text = text[:MAX_PAGE_TEXT].rstrip() + " …"
+                blocks.append(text_block(f"That section of the note:\n{text}"))
+        return blocks
     labels = {p.page: p.label for p in context.page_texts}
     labels[context.page] = context.page_label
     if context.page_image:
@@ -458,7 +498,8 @@ def build_messages(
                 else:
                     # Nothing attached: most such questions follow up on the chat, so the
                     # page would only distract. The model reads it when the question needs it.
-                    content.append(text_block(PAGE_NOT_SHOWN.format(alias=alias)))
+                    shown = NOTE_NOT_SHOWN if turn.context.kind == "note" else PAGE_NOT_SHOWN
+                    content.append(text_block(shown.format(alias=alias)))
         content.extend(pasted_blocks(turn, newest=i == last))
         ends_session = in_session and turn.mode is None
         if turn.open:
@@ -738,7 +779,13 @@ async def stream_answer(
         for block in (notes, topic_map):
             if block:
                 messages[-1]["content"].insert(0, block)
-    tools = [*(TOOLS if toolbox.docs else []), HINTS_TOOL, QUIZ_TOOL, CODE_TOOL]
+    tools = [
+        *(TOOLS if toolbox.docs else []),
+        HINTS_TOOL,
+        QUIZ_TOOL,
+        CODE_TOOL,
+        *([EDIT_NOTE_TOOL] if toolbox.notes else []),
+    ]
     socratic = bool(request.messages) and request.messages[-1].mode == "socratic"
     parts = (
         question_parts(messages[-1]["content"], map=[topic_map], notes=[notes])
@@ -912,6 +959,18 @@ async def stream_answer(
                 results.append(
                     {"type": "tool_result", "tool_use_id": block.id, "content": "Shown."}
                 )
+                continue
+            if block.name == EDIT_NOTE_TOOL["name"]:
+                if socratic:
+                    results.append(tool_error(block.id, "Not in a Socratic session."))
+                    continue
+                try:
+                    said, edit = toolbox.edit_note(block.input)
+                except ToolError as error:
+                    results.append(tool_error(block.id, str(error)))
+                    continue
+                yield edit
+                results.append({"type": "tool_result", "tool_use_id": block.id, "content": said})
                 continue
             in_run = False
             yield {"type": "step", "text": toolbox.describe(block.name, block.input)}

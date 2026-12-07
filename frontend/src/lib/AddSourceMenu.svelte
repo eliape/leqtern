@@ -64,6 +64,11 @@
     onupload()
   }
 
+  function newNote() {
+    close()
+    void workspace.newNote()
+  }
+
   $effect(() => {
     if (!open) return
     const outside = (event: PointerEvent) => {
@@ -151,6 +156,9 @@
       </div>
       <button type="button" role="menuitem" onclick={upload}>
         <span class="label">Upload source…</span>
+      </button>
+      <button type="button" role="menuitem" onclick={newNote}>
+        <span class="label">New note</span>
       </button>
     </div>
   {/if}

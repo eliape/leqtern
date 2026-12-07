@@ -54,6 +54,8 @@ class DocInfo:
     page_count: int
     pages: list[PageInfo]
     bookmarks: list[Bookmark] = field(default_factory=list)
+    # A note of the reader's (see notes.py): its "pages" are its sections, labelled by heading.
+    note: bool = False
 
     def label(self, page: int) -> str | None:
         return self.pages[page - 1].label if 1 <= page <= self.page_count else None
@@ -77,6 +79,8 @@ def labelled_page(page: int, label: str | None) -> str:
 
 def page_name(doc: DocInfo, page: int) -> str:
     """A page of `doc` by its PDF number, with its printed one when that differs."""
+    if doc.note:
+        return f"§ {doc.label(page) or page} (section {page})"
     return labelled_page(page, doc.label(page))
 
 

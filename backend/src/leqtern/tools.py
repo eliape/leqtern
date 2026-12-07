@@ -1,7 +1,7 @@
 """
-The tools the answering model uses to find its way around a topic's PDFs:
-search the indexes and the PDFs' text, look at a document's outline, and
-read pages.
+The tools the answering model uses to find its way around a topic's PDFs and notes:
+search the indexes and the documents' text, look at a document's outline, read pages
+(a note's sections), and write the reader's notes when they ask.
 """
 
 import asyncio
@@ -16,6 +16,15 @@ from pydantic import BaseModel, Field, ValidationError
 
 from .index import DocIndex, Indexer, page_range, render_outline
 from .library import DocInfo, Library, page_name
+from .notes import (
+    MAX_NOTE_CHARS,
+    NoteConflict,
+    Notes,
+    as_doc,
+    join_sections,
+    section_title,
+    sections,
+)
 
 MAX_PAGES_PER_READ = 8
 # get_outline gives the full index (section summaries, terms, equations, figures…) for at most
@@ -69,6 +78,10 @@ class TopicDoc:
     index: DocIndex | None
     status: dict[str, Any]
 
+    @property
+    def note(self) -> bool:
+        return self.info.note
+
 
 class SearchInput(BaseModel):
     query: str = Field(min_length=1)
@@ -85,6 +98,14 @@ class ReadInput(BaseModel):
     doc: str
     pages: list[int] = Field(min_length=1)
     images: bool = False
+
+
+class EditNoteInput(BaseModel):
+    action: str = Field(pattern="^(create|append|replace_section)$")
+    doc: str | None = None
+    title: str | None = None
+    section: int | None = None
+    text: str = ""
 
 
 TOOLS: list[dict[str, Any]] = [
@@ -120,7 +141,7 @@ TOOLS: list[dict[str, Any]] = [
             "page ranges and summaries, then its key terms, definitions, equations, figures, "
             "tables and cross-references with pages. For more pages: its table of contents "
             "(chapters and sections with page ranges), from which to ask for the details of "
-            "the part you need."
+            "the part you need. For a note: its numbered sections (headings)."
         ),
         "eager_input_streaming": True,
         "input_schema": {
@@ -136,7 +157,8 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "read_pages",
         "description": (
-            f"Read up to {MAX_PAGES_PER_READ} pages of a document by PDF page number. Pages "
+            f"Read up to {MAX_PAGES_PER_READ} pages of a document by PDF page number, or "
+            "sections of a note by section number (from get_outline). Pages "
             "with a text layer come back as text; scanned pages come back as images. Set "
             "images to true to see text pages as images instead, which you need for equations, "
             "figures, tables and diagrams, since extracted text garbles them. Answers must be "
@@ -150,7 +172,9 @@ TOOLS: list[dict[str, Any]] = [
                 "pages": {
                     "type": "array",
                     "items": {"type": "integer"},
-                    "description": "PDF page numbers (not printed page numbers)",
+                    "description": (
+                        "PDF page numbers (not printed page numbers); for a note, section numbers"
+                    ),
                 },
                 "images": {"type": "boolean"},
             },
@@ -160,6 +184,30 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 
+EDIT_NOTE_TOOL: dict[str, Any] = {
+    "name": "edit_note",
+    "description": (
+        "Write the reader's notes, only when they ask you to (make a study guide, add this to "
+        "my formula sheet, start a plan…). create makes a new note in the topic, with title "
+        "and text. append adds text at the end of a note. replace_section replaces one section "
+        "(by its number from get_outline or read_pages) with text that includes its heading "
+        "line; empty text deletes the section. Write Markdown with #, ## and ### headings and "
+        "LaTeX maths ($...$, $$...$$). The reader sees each edit in the chat and can undo it."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["create", "append", "replace_section"]},
+            "doc": {"type": "string", "description": "The note's alias, e.g. D3 (not for create)"},
+            "title": {"type": "string", "description": "A new note's name (create only)"},
+            "section": {"type": "integer", "description": "Section number (replace_section)"},
+            "text": {"type": "string", "description": "Markdown to write"},
+        },
+        "required": ["action", "text"],
+    },
+}
+
+
 class ToolError(Exception):
     """A problem the model should be told about so it can try again differently."""
 
@@ -167,9 +215,10 @@ class ToolError(Exception):
 class Toolbox:
     """Runs the tools for one question, over the documents of one topic."""
 
-    def __init__(self, library: Library, docs: list[TopicDoc]) -> None:
+    def __init__(self, library: Library, docs: list[TopicDoc], notes: Notes | None = None) -> None:
         self.library = library
         self.docs = {d.alias: d for d in docs}
+        self.notes = notes
         self.pages_read: list[tuple[str, int]] = []
 
     def doc(self, alias: str) -> TopicDoc:
@@ -201,6 +250,10 @@ class Toolbox:
                 return f"Searched for “{raw.get('query', '')}”"
             if name == "get_outline":
                 return f"Looked at the outline of {self.doc(raw['doc']).info.name}"
+            if name == "read_pages" and self.doc(raw["doc"]).note:
+                doc = self.doc(raw["doc"]).info
+                titles = [doc.label(n) for n in sorted(set(raw["pages"]))]
+                return f"Read {doc.name} › " + ", ".join(t for t in titles if t)
             if name == "read_pages":
                 doc = self.doc(raw["doc"]).info
                 pages = sorted(set(raw["pages"]))
@@ -249,7 +302,7 @@ class Toolbox:
         lines.extend(f"- {text}" for _, text in best)
         if not best:
             lines.append("- nothing")
-        unindexed = [d.alias for d in docs if not (d.index and d.index.complete)]
+        unindexed = [d.alias for d in docs if not d.note and not (d.index and d.index.complete)]
         if unindexed:
             lines.append(f"(Not fully indexed yet: {', '.join(unindexed)}.)")
         lines.append("\nIn the pages' text:")
@@ -260,6 +313,8 @@ class Toolbox:
 
     def outline(self, args: OutlineInput) -> str:
         d = self.doc(args.doc)
+        if d.note:
+            return note_outline(d)
         if not d.index or not d.index.chunks:
             return (
                 f"{d.info.name} has not been indexed yet. Use search, which also looks through "
@@ -290,6 +345,8 @@ class Toolbox:
         pages = sorted(set(args.pages))
         if len(pages) > MAX_PAGES_PER_READ:
             raise ToolError(f"At most {MAX_PAGES_PER_READ} pages at a time.")
+        if d.note:
+            return self.read_note(d, pages)
         outside = [p for p in pages if not 1 <= p <= d.info.page_count]
         if outside:
             raise ToolError(f"{d.info.name} has PDF pages 1–{d.info.page_count}; not {outside}.")
@@ -320,6 +377,126 @@ class Toolbox:
                     text += f"\n\n[{missing}]"
                 blocks.append({"type": "text", "text": text})
         return blocks
+
+    def read_note(self, d: TopicDoc, numbers: list[int]) -> list[dict[str, Any]]:
+        if not d.info.pages:
+            return [{"type": "text", "text": f"{d.info.name} is empty."}]
+        outside = [n for n in numbers if not 1 <= n <= d.info.page_count]
+        if outside:
+            raise ToolError(f"{d.info.name} has sections 1–{d.info.page_count}; not {outside}.")
+        blocks = []
+        for n in numbers:
+            self.pages_read.append((d.alias, n))
+            text = d.info.pages[n - 1].text
+            blocks.append(
+                {"type": "text", "text": f"{d.info.name}, {page_name(d.info, n)}:\n{text}"}
+            )
+        return blocks
+
+    def edit_note(self, raw: Any) -> tuple[str, dict[str, Any]]:
+        """
+        Make one of the model's edits to the reader's notes. Returns what to tell the model and
+        what to show the reader: the note, the section edited, its text before and after, and
+        the revision to undo.
+        """
+        if self.notes is None:
+            raise ToolError("Notes can't be edited here.")
+        try:
+            args = EditNoteInput.model_validate(raw)
+        except ValidationError as error:
+            raise ToolError(f"Invalid input for edit_note: {error.errors()[0]['msg']}") from error
+        if args.action == "create":
+            title = (args.title or "").strip()
+            if not title:
+                raise ToolError("A new note needs a title.")
+            text = join_sections([args.text])
+            check_size(text)
+            note = self.notes.create(text)
+            alias = f"D{len(self.docs) + 1}"
+            self.docs[alias] = TopicDoc(alias, as_doc(note.id, title, text), None, {})
+            event = edit_event(
+                note.id, title, "create", title, "", text, note.revision, created=True
+            )
+            return f"Created the note {alias}: {title}.", event
+        if not args.doc:
+            raise ToolError("Say which note to edit, by its alias.")
+        d = self.doc(args.doc)
+        if not d.note:
+            raise ToolError(f"{d.alias} is a PDF. Only notes can be edited.")
+        note = self.notes.get(d.info.id)
+        if note is None:
+            raise ToolError(f"{d.info.name} is no longer there.")
+        parts = [s.text for s in sections(note.text)]
+        if args.action == "append":
+            before, after, where = "", args.text.strip("\n"), "end"
+            parts.append(after)
+        else:
+            n = args.section or 0
+            if not 1 <= n <= len(parts):
+                raise ToolError(f"{d.info.name} has sections 1–{len(parts)}; not {n}.")
+            current = sections(note.text)[n - 1]
+            before, after, where = parts[n - 1], args.text.strip("\n"), section_title(current)
+            parts[n - 1] = after
+        text = join_sections(parts)
+        check_size(text)
+        try:
+            saved = self.notes.save(note.id, text, base=note.revision, keep=True)
+        except NoteConflict as error:
+            raise ToolError(f"{d.info.name} changed meanwhile: read it again.") from error
+        self.docs[d.alias] = replace(d, info=as_doc(note.id, d.info.name, text))
+        if args.action == "append":
+            added = sections(after)
+            where = section_title(added[0]) if added and added[0].title else "end"
+        event = edit_event(note.id, d.info.name, args.action, where, before, after, saved.revision)
+        return f"Edited {d.info.name}. It now has sections:\n{section_list(text)}", event
+
+
+def check_size(text: str) -> None:
+    if len(text) > MAX_NOTE_CHARS:
+        raise ToolError("That would make the note too long.")
+
+
+def edit_event(
+    note_id: str,
+    name: str,
+    action: str,
+    section: str,
+    before: str,
+    after: str,
+    revision: int,
+    created: bool = False,
+) -> dict[str, Any]:
+    """What the chat shows of an edit to a note, with what it needs to undo it."""
+    return {
+        "type": "note",
+        "edit": {
+            "doc": note_id,
+            "name": name,
+            "action": action,
+            "section": section,
+            "before": before,
+            "after": after,
+            "revision": revision,
+            **({"created": True} if created else {}),
+        },
+    }
+
+
+def section_list(text: str, limit: int = 40) -> str:
+    """'1. Fourier series', '  2. Examples', … indented by heading level."""
+    found = sections(text)
+    lines = [f"{'  ' * max(0, s.level - 1)}{s.number}. {section_title(s)}" for s in found[:limit]]
+    if len(found) > limit:
+        lines.append(f"… {len(found) - limit} more")
+    return "\n".join(lines) or "(empty)"
+
+
+def note_outline(d: TopicDoc) -> str:
+    """A note's sections, numbered for read_pages and edit_note, with their sizes."""
+    lines = [f"{d.alias}: {d.info.name}, the reader's note, {d.info.page_count} sections:"]
+    for p in d.info.pages:
+        lines.append(f"{p.page}. {p.label} ({len(p.text.split())} words)")
+    return "\n".join(lines)
 
 
 # Index entries whose content a page's extracted text garbles or leaves out.
@@ -394,6 +571,9 @@ PAGE_TERMS_KEPT = 32
 
 def page_terms(doc: DocInfo) -> list[Counter[str]]:
     """The counted words of each of a document's pages, worked out once per document."""
+    if doc.note:
+        # A note changes under its id; it is short, so it is counted afresh.
+        return [Counter(terms(p.text)) for p in doc.pages]
     counted = _PAGE_TERMS.pop(doc.id, None)
     if counted is None or len(counted) != len(doc.pages):
         counted = [Counter(terms(p.text)) for p in doc.pages]
@@ -448,6 +628,8 @@ def snippet(text: str, query: list[str], width: int = 220) -> str:
 
 # Chapters of the open document shown in the map.
 CHAPTERS = 25
+# Headings of each note shown in the map.
+NOTE_HEADINGS = 20
 
 
 def indexed(d: TopicDoc) -> bool:
@@ -456,6 +638,8 @@ def indexed(d: TopicDoc) -> bool:
 
 def doc_line(d: TopicDoc) -> str:
     """'D2: book.pdf (412 pages, textbook, 3 pages scanned or without text)'."""
+    if d.note:
+        return f"{d.alias}: {d.info.name} (the reader's note, {d.info.page_count} sections)"
     parts = [f"{d.info.page_count} pages"]
     if d.index and d.index.kind:
         parts.append(d.index.kind)
@@ -505,7 +689,19 @@ def overview(docs: list[TopicDoc], current: str | None) -> str:
                 lines.extend(chapters[:CHAPTERS])
                 if len(chapters) > CHAPTERS:
                     lines.append(f"  … {len(chapters) - CHAPTERS} more")
-    pending = [d for d in docs if not indexed(d)]
+    notes = [d for d in docs if d.note]
+    if notes:
+        lines.append(
+            "The reader's notes (Markdown they and you write; read by section number, edit "
+            "with edit_note only when they ask):"
+        )
+    for d in notes:
+        titles = [p.label for p in d.info.pages if p.label]
+        shown = "; ".join(titles[:NOTE_HEADINGS])
+        if len(titles) > NOTE_HEADINGS:
+            shown += f"; … {len(titles) - NOTE_HEADINGS} more"
+        lines.append(f"{doc_line(d)}: {shown}" if shown else f"{doc_line(d)}, empty")
+    pending = [d for d in docs if not indexed(d) and not d.note]
     if pending:
         lines.append("Documents not indexed yet (only text search and reading work):")
     for d in pending:
@@ -519,15 +715,26 @@ def overview(docs: list[TopicDoc], current: str | None) -> str:
 
 
 def topic_docs(
-    library: Library, indexer: Indexer, ids: list[str], names: dict[str, str] | None = None
+    library: Library,
+    indexer: Indexer,
+    ids: list[str],
+    names: dict[str, str] | None = None,
+    notes: Notes | None = None,
 ) -> list[TopicDoc]:
     """
     The topic's documents that the backend has, under aliases D1, D2, … in the given order.
     The backend keeps one copy of a PDF however many topics hold it, so `names` gives the name
-    each has in this topic, which is what citations use.
+    each has in this topic, which is what citations use. Notes (with `notes`) come as documents
+    whose pages are their sections.
     """
     docs = []
     for doc_id in ids:
+        note = notes.get(doc_id) if notes else None
+        if note:
+            name = (names or {}).get(doc_id, "").strip() or "Note"
+            alias = f"D{len(docs) + 1}"
+            docs.append(TopicDoc(alias, as_doc(note.id, name, note.text), None, {}))
+            continue
         info = library.get(doc_id)
         if info:
             name = (names or {}).get(doc_id, "").strip()

@@ -193,7 +193,8 @@ export function linkCitations(root: HTMLElement, docs: CitableDocs) {
   }
   const names = [...byName.keys(), ...byAlias.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp)
   if (!names.length) return
-  const named = String.raw`(?<![\w.-])(${names.join('|')}),?\s*${PAGES}`
+  // A note's section is cited by its heading: "(Formula sheet, § Fourier series)".
+  const named = String.raw`(?<![\w.-])(${names.join('|')}),?\s*(?:${PAGES}|§\s*([^;)\n]+?)(?=\s*[;)]))`
   // A page alone counts only right after an opening parenthesis, as in "(p. 41)".
   const alone = String.raw`(?<=\(\s*)${PAGES}`
   const pattern = new RegExp(docs.current ? `${named}|${alone}` : named, 'gi')
@@ -212,10 +213,10 @@ export function linkCitations(root: HTMLElement, docs: CitableDocs) {
     const pieces: (string | HTMLElement)[] = []
     let at = 0
     for (const match of matches) {
-      const [whole, name, namedPage, namedEnd, alonePage, aloneEnd] = match
+      const [whole, name, namedPage, namedEnd, heading, alonePage, aloneEnd] = match
       const key = name?.toLowerCase()
       const doc = key ? (byName.get(key) ?? byAlias.get(key)!) : docs.current!
-      const page = namedPage ?? alonePage
+      const page = namedPage ?? alonePage ?? '1'
       const end = namedEnd ?? aloneEnd
       // The link shows the PDF as the reader knows it: its title, or its name in place of an alias.
       const title = docs.titles?.[doc]
@@ -229,7 +230,8 @@ export function linkCitations(root: HTMLElement, docs: CitableDocs) {
       link.dataset.doc = doc
       link.dataset.page = page
       if (end && Number(end) > Number(page)) link.dataset.end = end
-      link.title = `Show ${title ?? doc}, p. ${page}`
+      if (heading) link.dataset.heading = heading.trim()
+      link.title = heading ? `Show ${title ?? doc} › ${heading.trim()}` : `Show ${title ?? doc}, p. ${page}`
       // Non-breaking spaces keep "p. 41" with its PDF's name when the line wraps.
       const lead = label.length
       link.textContent = shown.slice(0, lead) + shown.slice(lead).replace(/\s+/g, '\u00a0')
@@ -242,8 +244,8 @@ export function linkCitations(root: HTMLElement, docs: CitableDocs) {
   iconCitations(root, docs.titles)
 }
 
-/** One cited place: a PDF by name, its first page and, for a range, its last. */
-export type Cite = { doc: string; page: number; end?: number }
+/** One cited place: a PDF by name, its first page and, for a range, its last; or a note's section by heading. */
+export type Cite = { doc: string; page: number; end?: number; heading?: string }
 
 export const BOOK_ICON =
   '<svg class="cite-book" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5C6.6 2.6 4.6 2.3 2.5 2.5v9.5c2.1-.2 4.1.1 5.5 1 1.4-.9 3.4-1.2 5.5-1V2.5c-2.1-.2-4.1.1-5.5 1zM8 3.5v9.5"/></svg>'
@@ -286,6 +288,7 @@ function iconCitations(root: HTMLElement, titles?: Record<string, string>) {
       doc: link.dataset.doc!,
       page: Number(link.dataset.page),
       ...(link.dataset.end ? { end: Number(link.dataset.end) } : {}),
+      ...(link.dataset.heading ? { heading: link.dataset.heading } : {}),
     }))
     const icon = document.createElement('a')
     icon.href = '#'
@@ -312,9 +315,11 @@ function iconCitations(root: HTMLElement, titles?: Record<string, string>) {
 
 /** "book.pdf, p. 41" or "book.pdf, pp. 41–43". */
 export function citeLabel(cite: Cite, name = cite.doc): string {
+  if (cite.heading) return `${name} › ${cite.heading}`
   return `${name}, ${pagesLabel(cite)}`
 }
 
 export function pagesLabel(cite: Cite): string {
+  if (cite.heading) return `§ ${cite.heading}`
   return cite.end ? `pp. ${cite.page}–${cite.end}` : `p. ${cite.page}`
 }

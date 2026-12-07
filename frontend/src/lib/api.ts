@@ -92,6 +92,24 @@ export type AnswerEvent =
   | { type: 'hints'; hints: string[]; solution?: boolean }
   | { type: 'quiz'; quiz: WrittenQuiz }
   | { type: 'code'; code?: string; output?: string }
+  | { type: 'note'; edit: NoteEdit }
+
+/**
+ * An edit the model made to one of the reader's notes, as the chat shows it: the note (its
+ * backend id and name), the section, its text before and after, and the revision the edit made,
+ * to undo it with. `created` for a new note; `undone` once the reader undid it.
+ */
+export type NoteEdit = {
+  doc: string
+  name: string
+  action: 'create' | 'append' | 'replace_section'
+  section: string
+  before: string
+  after: string
+  revision: number
+  created?: boolean
+  undone?: boolean
+}
 
 /** Hints the model showed for an exercise, and how many of them the reader has turned over. */
 export type Hints = {
@@ -137,8 +155,10 @@ export async function* fetchAnswer(
         quiz?: WrittenQuiz
         code?: unknown
         output?: unknown
+        edit?: NoteEdit
       }
-      if (event.type === 'quiz' && event.quiz && Array.isArray(event.quiz.questions)) yield { type: 'quiz', quiz: event.quiz }
+      if (event.type === 'note' && event.edit && typeof event.edit.doc === 'string') yield { type: 'note', edit: event.edit }
+      else if (event.type === 'quiz' && event.quiz && Array.isArray(event.quiz.questions)) yield { type: 'quiz', quiz: event.quiz }
       // Hints whose last card is the full solution.
       else if (event.type === 'hints' && Array.isArray(event.hints) && (event as { solution?: unknown }).solution === true)
         yield { type: 'hints', hints: event.hints.filter((h): h is string => typeof h === 'string'), solution: true }
@@ -338,4 +358,40 @@ export async function noteDiscussion(topicId: string, request: DiscussionRequest
 export async function forgetRegister(topicId: string, fetchFn: typeof fetch = fetch): Promise<void> {
   const res = await fetchFn(`/api/topics/${encodeURIComponent(topicId)}/register`, { method: 'DELETE' })
   if (!res.ok) throw await backendError(res)
+}
+
+/** A note's text and revision, as the backend has it. */
+export type NoteText = { id: string; text: string; revision: number }
+
+/** Start a note on the backend. */
+export async function createNote(text = '', fetchFn: typeof fetch = fetch): Promise<NoteText> {
+  const res = await fetchFn('/api/notes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) })
+  if (!res.ok) throw await backendError(res)
+  return (await res.json()) as NoteText
+}
+
+export async function fetchNote(id: string, fetchFn: typeof fetch = fetch): Promise<NoteText> {
+  const res = await fetchFn(`/api/notes/${encodeURIComponent(id)}`)
+  if (!res.ok) throw await backendError(res)
+  return (await res.json()) as NoteText
+}
+
+/** Save a note's text. Fails with status 409 when the note changed since `base`. */
+export async function saveNote(id: string, text: string, base: number | undefined, fetchFn: typeof fetch = fetch): Promise<NoteText> {
+  const query = base === undefined ? '' : `?base=${base}`
+  const res = await fetchFn(`/api/notes/${encodeURIComponent(id)}${query}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+    keepalive: text.length < 60_000,
+  })
+  if (!res.ok) throw await backendError(res)
+  return (await res.json()) as NoteText
+}
+
+/** Put a note back as it was before the model's edit that made `revision`. 409 if it changed since. */
+export async function undoNoteEdit(id: string, revision: number, fetchFn: typeof fetch = fetch): Promise<NoteText> {
+  const res = await fetchFn(`/api/notes/${encodeURIComponent(id)}/undo?revision=${revision}`, { method: 'POST' })
+  if (!res.ok) throw await backendError(res)
+  return (await res.json()) as NoteText
 }

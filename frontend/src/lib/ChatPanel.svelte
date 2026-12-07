@@ -8,6 +8,7 @@
   import { fetchIndexSections, type IndexSection } from './api'
   import { CardHover } from './cardHover.svelte'
   import CitationCard from './CitationCard.svelte'
+  import NoteEdits from './NoteEdits.svelte'
   import { FLASHCARD_ICON } from './flashcards'
   import { EFFORTS, MODELS } from './models'
   import { setEffort, setModel, settings } from './settings.svelte'
@@ -34,7 +35,7 @@
     /** Send the topic's draft. Defaults to asking with only the attached context. */
     onsend?: (topicId: string) => void
     /** Show where a context chip or a citation points: switch to its tab, go to the page and flash the spot. */
-    onreveal?: (target: Pick & { docId: string }) => void
+    onreveal?: (target: Pick & { docId: string; heading?: string }) => void
     /** Make flashcards from a discussion, up to one of its answers. */
     onflashcards?: (chatId: string, messageId: string) => void
   }
@@ -274,7 +275,14 @@
   function openCite(cite: Cite) {
     const docId = topic?.docIds.find((id) => workspace.docs[id]?.name === cite.doc)
     citeHover.close()
-    if (docId && cite.page) onreveal?.({ docId, page: cite.page })
+    if (docId && cite.heading) onreveal?.({ docId, page: 1, heading: cite.heading })
+    else if (docId && cite.page) onreveal?.({ docId, page: cite.page })
+  }
+
+  /** Show the note an edit in an answer changed, at that section. */
+  function openEdited(serverId: string, section: string) {
+    const docId = topic && workspace.noteOf(topic, serverId)
+    if (docId) onreveal?.({ docId, page: 1, ...(section !== 'end' && { heading: section }) })
   }
 
   function onCitationClick(event: MouseEvent) {
@@ -287,7 +295,7 @@
     const citation = (event.target as Element).closest<HTMLElement>('.citation')
     if (!citation || !topic) return
     event.preventDefault()
-    openCite({ doc: citation.dataset.doc!, page: Number(citation.dataset.page) })
+    openCite({ doc: citation.dataset.doc!, page: Number(citation.dataset.page), ...(citation.dataset.heading && { heading: citation.dataset.heading }) })
   }
 
   /** A book icon's card: the places it cites, with each PDF's section headings fetched once. */
@@ -310,7 +318,7 @@
     for (const cite of cites) {
       const id = topic?.docIds.find((d) => workspace.docs[d]?.name === cite.doc)
       const serverId = id && workspace.indexing[id]?.serverId
-      if (!id || !serverId || fetchingSections.has(id)) continue
+      if (!id || !serverId || workspace.docs[id]?.note || fetchingSections.has(id)) continue
       fetchingSections.add(id)
       fetchIndexSections(serverId)
         .then((sections) => (citeSections[id] = sections))
@@ -551,6 +559,9 @@
                   {/if}
                 {/each}
               </ul>
+            {/if}
+            {#if message.edits?.length}
+              <NoteEdits {workspace} topicId={topic.id} messageId={message.id} edits={message.edits} onopen={openEdited} />
             {/if}
             {#if message.status === 'streaming' && !message.text && !message.thinking && !stepRunning(message)}
               <span class="thinking">{message.mode === 'quiz' ? 'Writing a quiz…' : 'Thinking…'}</span>

@@ -18,6 +18,8 @@ export type PageText = { page: number; label?: string; text: string }
 export type PageContext = Pick & {
   docId: string
   docName: string
+  /** 'note' when it is in one of the reader's notes: `page` is then a section, `pageLabel` its heading. */
+  kind?: 'note'
   pageLabel?: string
   section?: string
   /** Text the PDF has around the spot. */
@@ -448,6 +450,7 @@ export async function capture(doc: PDFDocumentProxy, pick: Pick): Promise<Captur
 }
 
 /** How a context is named on its chip: "p. 12", using the printed page number when there is one. */
-export function contextLabel(context: Pick & { pageLabel?: string }): string {
+export function contextLabel(context: Pick & { pageLabel?: string; kind?: 'note' }): string {
+  if (context.kind === 'note') return `§ ${context.pageLabel || context.page}`
   return `p. ${context.pageLabel || context.page}`
 }

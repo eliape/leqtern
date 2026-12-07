@@ -14,6 +14,9 @@ import {
   forgetRegister,
   type IndexStatus,
   type Hints,
+  createNote,
+  type NoteEdit,
+  undoNoteEdit,
   type OpenCard,
   noteDiscussion,
   type QuizRecord,
@@ -28,6 +31,7 @@ import { MAX_PASTED, type PastedImage } from './pasted'
 import { type FlashcardRequest, forgetDeck } from './flashcards'
 import { askRequest, contextForRequest, discussionRequest, flashcardRequest, openCard, quizRecord } from './requests'
 import { restoredSourceView, type SourceView } from './sources'
+import { flushNotes, noteTitle } from './notes'
 import { emptyChat, isSavedWorkspace, newId, restoredChats, restoredScope, savedMessage } from './saving'
 
 // Building requests for the backend and turning the workspace into what is saved live in
@@ -39,7 +43,8 @@ export { askRequest, discussionRequest, flashcardRequest, openCard, withQuote } 
  * once it is shown (see loadPdf), so until then it has none.
  */
 /** `renamed` once the user has named it: that name then also replaces the index's title on the sidebar's card. */
-export type Doc = { id: string; name: string; data?: Uint8Array; renamed?: boolean }
+/** `note` for one of the reader's Markdown notes (see NoteView), which has no PDF bytes. */
+export type Doc = { id: string; name: string; data?: Uint8Array; renamed?: boolean; note?: true }
 
 /**
  * A quiz in the chat, with the reader's pick for each question (null until answered) and,
@@ -85,6 +90,8 @@ export type ChatMessage = {
   openCard?: number
   /** On the reader's side: the quiz question or hint they had open when they asked. */
   open?: OpenCard
+  /** On the model's side: the edits it made to the reader's notes, each with Undo. */
+  edits?: NoteEdit[]
 }
 
 /**
@@ -216,6 +223,8 @@ export type SavedDoc = {
   name: string
   renamed?: boolean
   serverId: string
+  /** One of the reader's notes rather than a PDF; `serverId` is the note's backend id. */
+  note?: true
   page?: number
   /** The zoom the reader chose (1 is 100%), if they zoomed by hand. */
   zoom?: number
@@ -311,6 +320,18 @@ export class Workspace {
   pages = $state<Record<string, number>>({})
   /** The zoom each source was last given by hand (1 is 100%). Sources without one fit their page width. */
   zooms = $state<Record<string, number>>({})
+  /**
+   * The latest change the chat made to each note, by tab id: the note's new revision and the
+   * section it changed, so an open note reloads and shows where.
+   */
+  noteChanges = $state<Record<string, { revision: number; section?: string }>>({})
+  /** Notes being edited rather than read, by tab id. */
+  noteEditing = $state<Record<string, boolean>>({})
+  /** Where new notes are made. Tests swap in a fake. */
+  noteApi: { create: () => Promise<{ id: string; revision: number }>; undo: typeof undoNoteEdit } = {
+    create: () => createNote(),
+    undo: (id, revision) => undoNoteEdit(id, revision),
+  }
   /** Why a tab's PDF can't be shown (it could not be fetched or opened), by tab id. */
   pdfErrors = $state<Record<string, string>>({})
   /** Where saved tabs' PDFs come from. Tests swap in a fake. */
@@ -474,12 +495,82 @@ export class Workspace {
   }
 
   /**
+   * Start a note in the active topic (or a new topic) and open it, ready to type. Returns its
+   * tab id, or undefined if the backend could not make it.
+   */
+  async newNote(): Promise<string | undefined> {
+    const made = await this.noteApi.create()
+    const topic = this.activeTopic ?? this.createTopic('Notes')
+    const id = this.addNote(topic, made.id, 'New note')
+    this.noteEditing[id] = true
+    this.selectDoc(id)
+    return id
+  }
+
+  /** Add a note the backend has to a topic, as a source and an open tab. */
+  private addNote(topic: Topic, serverId: string, name: string): string {
+    const doc: Doc = { id: newId(), name, note: true }
+    this.docs = { ...this.docs, [doc.id]: doc }
+    this.indexing[doc.id] = { serverId, status: 'ready', pagesDone: 0, pageCount: 0, kind: 'note' }
+    topic.docIds.push(doc.id)
+    topic.openDocIds.push(doc.id)
+    return doc.id
+  }
+
+  /** A note's tab in a topic, by the note's backend id. */
+  noteOf(topic: Topic, serverId: string): string | undefined {
+    return topic.docIds.find((id) => this.docs[id]?.note && this.indexing[id]?.serverId === serverId)
+  }
+
+  /** A note named after its first # heading, until it is named by hand. */
+  noteTyped(docId: string, text: string) {
+    const doc = this.docs[docId]
+    const title = noteTitle(text)
+    if (doc?.note && !doc.renamed && title && title !== doc.name) this.docs = { ...this.docs, [docId]: { ...doc, name: title } }
+  }
+
+  /** Show an edit the chat made to a note: a new note joins the topic, and an open one reloads. */
+  private noteEdited(topic: Topic, edit: NoteEdit) {
+    if (edit.created) {
+      const id = this.addNote(topic, edit.doc, edit.name)
+      if (this.activeTopicId === topic.id) topic.activeDocId = id
+      return
+    }
+    const id = this.noteOf(topic, edit.doc)
+    if (id) this.noteChanges[id] = { revision: edit.revision, section: edit.section }
+  }
+
+  /**
+   * Undo an edit the chat made to a note: a note it made is taken out of the topic, and an
+   * edited one goes back to how it was. Returns why it couldn't, if it couldn't.
+   */
+  async undoEdit(topicId: string, messageId: string, index: number): Promise<string | undefined> {
+    const topic = this.topics.find((t) => t.id === topicId)
+    const edit = topic?.chats.flatMap((c) => c.messages).find((m) => m.id === messageId)?.edits?.[index]
+    if (!topic || !edit || edit.undone) return
+    const id = this.noteOf(topic, edit.doc)
+    if (edit.created) {
+      if (id) this.removeDoc(id)
+      edit.undone = true
+      return
+    }
+    await flushNotes()
+    try {
+      const restored = await this.noteApi.undo(edit.doc, edit.revision)
+      edit.undone = true
+      if (id) this.noteChanges[id] = { revision: restored.revision, section: edit.section }
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
+  }
+
+  /**
    * Send a PDF to the backend, which indexes it in the background, and follow
    * its progress until it is ready or fails. Stops following once the PDF is removed.
    */
   async index(docId: string, api: IndexApi = realIndexApi, pollMs = 1500): Promise<void> {
     const doc = this.docs[docId]
-    if (!doc || this.following.has(docId)) return
+    if (!doc || doc.note || this.following.has(docId)) return
     // A PDF reopened from the saved workspace is already on the backend: just follow it.
     const known = this.indexing[docId]?.serverId
     if (!known && !doc.data) return
@@ -590,7 +681,7 @@ export class Workspace {
   async loadPdf(docId: string): Promise<void> {
     const doc = this.docs[docId]
     const serverId = this.indexing[docId]?.serverId
-    if (!doc || doc.data || !serverId || this.fetching.has(docId)) return
+    if (!doc || doc.note || doc.data || !serverId || this.fetching.has(docId)) return
     this.fetching.add(docId)
     delete this.pdfErrors[docId]
     try {
@@ -871,6 +962,10 @@ export class Workspace {
           if (event.type === 'hints') answer.hints = { items: event.hints, revealed: 0, solution: event.solution }
           else if (event.type === 'quiz') answer.quiz = { ...event.quiz, picked: event.quiz.questions.map(() => null) }
           else if (event.type === 'text') answer.text += event.text
+          else if (event.type === 'note') {
+            answer.edits = [...(answer.edits ?? []), event.edit]
+            this.noteEdited(topic, event.edit)
+          }
           else if (event.type === 'code') {
             // Runs in a row share their step: each piece of code or output adds to the newest run.
             const runs = (answer.runs ??= [])
@@ -1033,6 +1128,9 @@ export class Workspace {
       const filled = await fill?.().catch(() => undefined)
       if (filled) question.context = filled
       if (first) void this.nameChat(topic, chat)
+      // The model reads what was just typed into a note, and edits on top of it.
+      const flushing = flushNotes()
+      if (flushing) await flushing
       const uploading = topic.docIds.filter((id) => id in this.uploads).map((id) => this.uploads[id])
       if (uploading.length) await Promise.all(uploading)
       // PDFs whose indexing failed: asking the backend again lets it retry once a while has passed.
@@ -1195,6 +1293,8 @@ export class Workspace {
     delete this.pages[id]
     delete this.zooms[id]
     delete this.pdfErrors[id]
+    delete this.noteEditing[id]
+    delete this.noteChanges[id]
     this.release(serverId)
   }
 
@@ -1267,8 +1367,8 @@ export class Workspace {
           const serverId = this.indexing[id]?.serverId
           const page = this.pages[id]
           const zoom = this.zooms[id]
-          const { name, renamed } = this.docs[id]
-          return serverId ? [{ id, name, serverId, ...(renamed && { renamed }), ...(page > 1 && { page }), ...(zoom && { zoom }) }] : []
+          const { name, renamed, note } = this.docs[id]
+          return serverId ? [{ id, name, serverId, ...(renamed && { renamed }), ...(note && { note }), ...(page > 1 && { page }), ...(zoom && { zoom }) }] : []
         })
         return {
           id: topic.id,
@@ -1304,8 +1404,11 @@ export class Workspace {
     const pages: Record<string, number> = {}
     const zooms: Record<string, number> = {}
     for (const d of saved.topics.flatMap((t) => t.docs)) {
-      docs[d.id] = { id: d.id, name: d.name, ...(d.renamed && { renamed: true }) }
-      indexing[d.id] = { serverId: d.serverId, status: 'queued', pagesDone: 0, pageCount: 0 }
+      docs[d.id] = { id: d.id, name: d.name, ...(d.renamed && { renamed: true }), ...(d.note === true && { note: true }) }
+      indexing[d.id] =
+        d.note === true
+          ? { serverId: d.serverId, status: 'ready', pagesDone: 0, pageCount: 0, kind: 'note' }
+          : { serverId: d.serverId, status: 'queued', pagesDone: 0, pageCount: 0 }
       if (d.page) pages[d.id] = d.page
       if (typeof d.zoom === 'number' && d.zoom > 0) zooms[d.id] = d.zoom
     }

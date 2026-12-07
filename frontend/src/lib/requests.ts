@@ -178,6 +178,7 @@ export function contextForRequest(context: PageContext, withImages: boolean, doc
     point: context.point,
     selection: context.selection,
     nearby_text: context.nearbyText,
+    ...(context.kind && { kind: context.kind }),
     ...(withImages && {
       page_image: context.pageImage,
       image_pages: context.imagePages,
