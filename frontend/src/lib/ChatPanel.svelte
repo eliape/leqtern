@@ -473,7 +473,7 @@
             {:else if message.role === 'user' && startsSession(chat, index)}
               <span class="session-start">Socratic session</span>
             {/if}
-            {#if message.quote}<blockquote class="quoted">{message.quote}</blockquote>{/if}
+            {#if message.quote}<blockquote class="quoted markdown">{@html renderMaths(message.quote, { inline: true })}</blockquote>{/if}
             {#if message.images?.length}
               <div class="pasted small">
                 {#each message.images as image (image.id)}<img src={image.thumbnail} alt="Pasted" />{/each}
@@ -685,7 +685,7 @@
         {/if}
         {#if topic.quote}
           <div class="attached" aria-label="Replying to">
-            <blockquote class="quoted">{topic.quote}</blockquote>
+            <blockquote class="quoted markdown">{@html renderMaths(topic.quote, { inline: true })}</blockquote>
             <button
               type="button"
               class="remove"

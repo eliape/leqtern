@@ -95,16 +95,17 @@ export function renderMarkdown(source: string, docs?: CitableDocs): string {
 /**
  * What the reader typed, as safe HTML: plain text with only its maths typeset ($$...$$ or \[...\]
  * as display, $...$ or \(...\) inline, by the same rules as answers). Nothing else is read as
- * Markdown, so a typed * or # stays as typed.
+ * Markdown, so a typed * or # stays as typed. With `inline`, display maths is set inline too, for
+ * short quotes. A $ with no partner, as in a quote cut off mid-formula, stays as text.
  */
-export function renderMaths(source: string): string {
+export function renderMaths(source: string, { inline = false } = {}): string {
   const pattern = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)\$(?!\d)/g
   let html = ''
   let last = 0
   for (const match of source.matchAll(pattern)) {
     const [raw, dollars, brackets, parens, single] = match
     let before = source.slice(last, match.index)
-    const display = dollars !== undefined || brackets !== undefined
+    const display = !inline && (dollars !== undefined || brackets !== undefined)
     // $$...$$ alone on its line is a display formula; the line breaks around it are its own.
     const alone = display && /(^|\n)[^\S\n]*$/.test(before) && /^[^\S\n]*(\n|$)/.test(source.slice(match.index + raw.length))
     if (alone) before = before.replace(/\n[^\S\n]*$/, '')
