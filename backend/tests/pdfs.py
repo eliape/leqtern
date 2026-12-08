@@ -10,12 +10,14 @@ def make_pdf(
     labels: str | None = None,
     bookmarks: list[tuple[str, int]] | None = None,
     drawn: set[int] | None = None,
+    pictured: set[int] | None = None,
 ) -> bytes:
     """
     One page per list of lines (an empty list makes a page with only a drawn
     rectangle, like a scan). `labels` is a raw /PageLabels dictionary.
     Bookmarks are (title, page) pairs. Pages in `drawn` (numbered from 1) also get a
-    line drawing of 30 strokes, like a circuit.
+    line drawing of 30 strokes, like a circuit. Pages in `pictured` get a picture (an
+    image object) covering about a tenth of the page.
     """
     objects: list[bytes] = []
 
@@ -26,6 +28,10 @@ def make_pdf(
     catalog = add("")  # filled in below
     pages_obj = add("")
     font = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    picture = add(
+        b"<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray "
+        b"/BitsPerComponent 8 /Length 4 >>\nstream\n\x20\x80\x80\x20\nendstream"
+    )
     page_ids = []
     for number, lines in enumerate(pages, start=1):
         if lines:
@@ -36,12 +42,15 @@ def make_pdf(
             ops = ["0.2 g 100 300 400 300 re f"]
         if drawn and number in drawn:
             ops += [f"{60 + 10 * i} 200 m {60 + 10 * i} 260 l S" for i in range(30)]
+        if pictured and number in pictured:
+            ops.append("q 250 0 0 200 100 100 cm /Im1 Do Q")
         stream = "\n".join(ops).encode("latin-1")
         content = add(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
         page_ids.append(
             add(
                 f"<< /Type /Page /Parent {pages_obj} 0 R /MediaBox [0 0 595 842] "
-                f"/Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>"
+                f"/Resources << /Font << /F1 {font} 0 R >> /XObject << /Im1 {picture} 0 R >> >> "
+                f"/Contents {content} 0 R >>"
             )
         )
     kids = " ".join(f"{p} 0 R" for p in page_ids)
