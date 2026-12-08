@@ -704,7 +704,7 @@ describe('App', () => {
     // One toolbar only (the open tab's), in the same row as the tabs.
     const toolbar = await screen.findByRole('toolbar', { name: 'PDF controls' })
     const tablist = screen.getByRole('tablist')
-    expect(tablist.parentElement).toBe(toolbar.parentElement?.parentElement)
+    expect(tablist.parentElement).toBe(toolbar.closest('.controls-slot')?.parentElement)
     expect(screen.getAllByLabelText('Page number')).toHaveLength(1)
     const sidebar = within(screen.getByRole('complementary', { name: 'Topics' }))
     expect(sidebar.queryByLabelText('Page number')).not.toBeInTheDocument()

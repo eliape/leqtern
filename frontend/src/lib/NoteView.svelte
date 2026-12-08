@@ -5,6 +5,7 @@
   import { renderMarkdown, selectedMarkdown } from './markdown'
   import { noteSections, onFlush } from './notes'
   import type { ReadingSpot } from './outline'
+  import type { Tool } from './tools'
   import type { Workspace } from './workspace.svelte'
 
   type Props = {
@@ -15,11 +16,14 @@
     active?: boolean
     /** Right-clicking the note (or its selected text) in reading mode: the section and the selection. */
     oncontextpick?: (pick: Pick, at: { x: number; y: number }) => void
+    /** What a left click does in reading mode: with Click to ask, it attaches the section (or selection). */
+    tool?: Tool
+    onpick?: (pick: Pick) => void
     /** Called as the reader scrolls, with the section being read (as `page`). */
     onreadingspot?: (spot: ReadingSpot) => void
   }
 
-  let { workspace, docId, active = true, oncontextpick, onreadingspot }: Props = $props()
+  let { workspace, docId, active = true, tool, onpick, oncontextpick, onreadingspot }: Props = $props()
 
   const SAVE_AFTER_MS = 700
   const FLASH_MS = 1600
@@ -190,9 +194,8 @@
     if (n) onreadingspot?.({ page: n, y: 0 })
   }
 
-  function onContextMenu(event: MouseEvent) {
-    if (editing || !oncontextpick) return
-    const target = event.target as Element
+  /** The section under the pointer (or where the selection starts), with the selected text. */
+  function pickAt(target: Element): Pick {
     const selection = window.getSelection()
     const range = selection && !selection.isCollapsed ? selection.getRangeAt(0) : undefined
     const inside = range && scroller?.contains(range.commonAncestorContainer)
@@ -200,8 +203,20 @@
     const element = start instanceof Element ? start : start.parentElement
     const section = Number(element?.closest<HTMLElement>('[data-section]')?.dataset.section ?? currentSection() ?? 1)
     const picked = inside ? selectedMarkdown(range) : undefined
+    return { page: section, ...(picked && { selection: picked }) }
+  }
+
+  function onContextMenu(event: MouseEvent) {
+    if (editing || !oncontextpick) return
     event.preventDefault()
-    oncontextpick({ page: section, ...(picked && { selection: picked }) }, { x: event.clientX, y: event.clientY })
+    oncontextpick(pickAt(event.target as Element), { x: event.clientX, y: event.clientY })
+  }
+
+  // With Click to ask, a click (or a finished selection) attaches its section, as on a PDF page.
+  function onPointerUp(event: PointerEvent) {
+    if (editing || tool !== 'ask' || event.button !== 0 || !(event.target instanceof Element)) return
+    if (event.target.closest('a, button, input, textarea')) return
+    onpick?.(pickAt(event.target))
   }
 
   /** What a question about the note sees: the section (and selection) asked about, or the one being read. */
@@ -260,7 +275,7 @@
     ></textarea>
   {:else}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="scroller" bind:this={scroller} onscroll={onScroll} oncontextmenu={onContextMenu}>
+    <div class="scroller" class:ask={tool === 'ask'} bind:this={scroller} onscroll={onScroll} oncontextmenu={onContextMenu} onpointerup={onPointerUp}>
       <article class="note-body">
         {#each sections as section, i (i)}
           <section data-section={section.number} class:flash={flashed === section.number}>{@html rendered[i]}</section>
@@ -305,6 +320,10 @@
   .scroller {
     height: 100%;
     overflow-y: auto;
+  }
+  /* With Click to ask, the pointer is a hand over the text, as over a PDF page. */
+  .scroller.ask .note-body {
+    cursor: pointer;
   }
   .note-body {
     box-sizing: border-box;
