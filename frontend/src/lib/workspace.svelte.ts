@@ -26,7 +26,7 @@ import {
   uploadDoc,
 } from './api'
 import type { PageContext } from './context'
-import { CODE_STEP } from './steps'
+import { CODE_STEP, noteStep } from './steps'
 import { MAX_PASTED, type PastedImage } from './pasted'
 import { type FlashcardRequest, forgetDeck } from './flashcards'
 import { askRequest, contextForRequest, discussionRequest, flashcardRequest, openCard, quizRecord } from './requests'
@@ -963,6 +963,8 @@ export class Workspace {
           else if (event.type === 'quiz') answer.quiz = { ...event.quiz, picked: event.quiz.questions.map(() => null) }
           else if (event.type === 'text') answer.text += event.text
           else if (event.type === 'note') {
+            // The edit's row takes the place of the step that said it was being written.
+            if (answer.steps?.length && noteStep(answer.steps[answer.steps.length - 1])) answer.steps = answer.steps.slice(0, -1)
             answer.edits = [...(answer.edits ?? []), event.edit]
             this.noteEdited(topic, event.edit)
           }

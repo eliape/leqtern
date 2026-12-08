@@ -158,7 +158,8 @@ async def test_an_edit_reaches_the_chat_and_the_model_hears_back(toolbox, tmp_pa
     )
     request = AskRequest(topic="Signals", messages=[Turn(role="user", text="Add Z to my sheet")])
     events = [e async for e in stream_answer(client, request, toolbox)]
-    assert [e["type"] for e in events] == ["note", "text", "done"]
+    assert [e["type"] for e in events] == ["step", "note", "text", "done"]
+    assert events[0]["text"] == "Adding to Formula sheet"
     assert any(t["name"] == "edit_note" for t in client.requests[0]["tools"])
     result = client.requests[1]["messages"][-1]["content"][0]
     assert result["content"].startswith("Edited Formula sheet")
@@ -201,3 +202,30 @@ def test_a_note_taken_out_of_every_topic_is_deleted() -> None:
     ).json()
     assert saved["deleted"] == [note_id]
     assert services.notes.get(note_id) is None
+
+
+def test_the_chat_is_told_what_a_note_edit_writes(toolbox) -> None:
+    from leqtern.tools import writing_step
+
+    assert writing_step(toolbox, {"action": "create", "title": "Exam schedule"}) == (
+        "Creating Exam schedule"
+    )
+    assert writing_step(toolbox, {"action": "replace_section", "doc": "D1", "section": 3}) == (
+        "Editing Formula sheet › Examples"
+    )
+    assert writing_step(toolbox, {"action": "create"}) == "Writing a note"
+
+
+async def test_a_failed_note_edit_says_so(toolbox) -> None:
+    client = FakeAnswerClient(
+        [
+            ([tool_use("t1", "edit_note", {"action": "create", "text": "x"})], "tool_use"),
+            ([text("Sorry.")], "end_turn"),
+        ]
+    )
+    request = AskRequest(topic="Signals", messages=[Turn(role="user", text="Make a note")])
+    events = [e async for e in stream_answer(client, request, toolbox)]
+    assert [e.get("text") for e in events if e["type"] == "step"] == [
+        "Writing a note",
+        "Could not write the note",
+    ]

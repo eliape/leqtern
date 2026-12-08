@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { NoteEdit } from './api'
   import { lineDiff } from './notes'
+  import { renderMaths } from './markdown'
   import type { Workspace } from './workspace.svelte'
 
   type Props = {
@@ -51,7 +52,7 @@
         <span class="what">
           {verb(edit)}
           {#if gone}<span class="name">{edit.name}</span>{:else}<button type="button" class="name link" onclick={() => onopen(edit.doc, edit.section)}
-              >{noteName(edit)}</button
+              ><span class="inline-maths">{@html renderMaths(noteName(edit), { inline: true })}</span></button
             >{/if}{#if !edit.created && edit.section !== 'end'}<span class="section">{` › ${edit.section}`}</span>{/if}
         </span>
         <span class="actions">

@@ -6,6 +6,7 @@
   import ContextMenu, { type MenuItem } from './lib/ContextMenu.svelte'
   import DocPane from './lib/DocPane.svelte'
   import NoteView from './lib/NoteView.svelte'
+  import { renderMaths } from './lib/markdown'
   import FlashcardDialog from './lib/FlashcardDialog.svelte'
   import FlashcardManager from './lib/FlashcardManager.svelte'
   import { FLASHCARD_ICON } from './lib/flashcards'
@@ -943,7 +944,7 @@
                 type="button"
                 role="tab"
                 aria-selected={id === doc?.id}
-                onclick={() => workspace.selectDoc(id)}>{workspace.docName(id)}</button
+                onclick={() => workspace.selectDoc(id)}><span class="inline-maths">{@html renderMaths(workspace.docName(id), { inline: true })}</span></button
               >
               {#if workspace.indexing[id]?.status === 'error'}
                 <button type="button" class="index-status failed" title={`${indexTitle(id)} Click to try again.`} onclick={() => workspace.retryIndex(id)}

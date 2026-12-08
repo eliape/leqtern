@@ -2,6 +2,7 @@
   import { tick } from 'svelte'
   import { fade } from 'svelte/transition'
   import type { Heading } from './context'
+  import { renderMaths } from './markdown'
 
   type Props = {
     /** The chapters and sections, or undefined while they load. */
@@ -60,7 +61,7 @@
             type="button"
             class="level-{entry.level}"
             aria-current={i === current}
-            onclick={() => ongo(entry)}>{entry.title}</button
+            onclick={() => ongo(entry)}><span class="inline-maths">{@html renderMaths(entry.title, { inline: true })}</span></button
           >
         </li>
       {/each}

@@ -186,6 +186,8 @@ TOOLS: list[dict[str, Any]] = [
 
 EDIT_NOTE_TOOL: dict[str, Any] = {
     "name": "edit_note",
+    # Streamed, so the chat can say what is being written while the note's text arrives.
+    "eager_input_streaming": True,
     "description": (
         "Write the reader's notes, only when they ask you to (make a study guide, add this to "
         "my formula sheet, start a plan…). create makes a new note in the topic, with title "
@@ -449,6 +451,24 @@ class Toolbox:
             where = section_title(added[0]) if added and added[0].title else "end"
         event = edit_event(note.id, d.info.name, args.action, where, before, after, saved.revision)
         return f"Edited {d.info.name}. It now has sections:\n{section_list(text)}", event
+
+
+def writing_step(toolbox: "Toolbox", raw: dict[str, Any]) -> str:
+    """What the chat shows while an edit_note call is written: "Creating Study plan"."""
+    action = raw.get("action")
+    if action == "create":
+        title = str(raw.get("title") or "").strip()
+        return f"Creating {title}" if title else "Writing a note"
+    try:
+        d = toolbox.doc(str(raw.get("doc", "")))
+    except ToolError:
+        return "Writing a note"
+    if action == "append":
+        return f"Adding to {d.info.name}"
+    number = raw.get("section")
+    if isinstance(number, int) and 1 <= number <= d.info.page_count:
+        return f"Editing {d.info.name} › {d.info.pages[number - 1].label}"
+    return f"Editing {d.info.name}"
 
 
 def check_size(text: str) -> None:

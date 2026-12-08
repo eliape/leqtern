@@ -265,3 +265,9 @@ body {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+
+/* Maths in names and headings (a note's title, the outline) at the size of the text around it. */
+.inline-maths .katex {
+  font-size: 1em;
+  white-space: nowrap;
+}
