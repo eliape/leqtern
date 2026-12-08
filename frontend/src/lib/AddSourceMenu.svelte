@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { renderMaths } from './markdown'
   import { tick } from 'svelte'
   import type { Workspace } from './workspace.svelte'
 
@@ -146,7 +147,7 @@
           <div class="popup-menu sub-menu" role="menu" aria-label={`Sources in ${topic?.name ?? 'this topic'}`}>
             {#each sources as id (id)}
               <button type="button" role="menuitem" onclick={() => pick(id)}>
-                <span class="label">{workspace.docName(id)}</span>
+                <span class="label"><span class="inline-maths">{@html renderMaths(workspace.docName(id), { inline: true })}</span></span>
               </button>
             {:else}
               <div class="empty">No sources yet</div>

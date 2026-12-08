@@ -45,6 +45,8 @@ class FakeStream:
                     yield SimpleNamespace(type="thinking", thinking=block.thinking)
                 elif block.type == "tool_use":
                     yield SimpleNamespace(type="content_block_start", content_block=block)
+                    yield SimpleNamespace(type="input_json", snapshot=block.input)
+                    yield SimpleNamespace(type="content_block_stop", content_block=block)
                 else:  # Code the model runs, and what came of it.
                     yield SimpleNamespace(type="content_block_start", content_block=block)
                     yield SimpleNamespace(type="content_block_stop", content_block=block)

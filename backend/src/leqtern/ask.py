@@ -50,6 +50,7 @@ from .tools import (
     catalogue,
     lookup,
     overview,
+    writing_step,
 )
 from .usage import UsageLog, call_from_response
 
@@ -231,6 +232,9 @@ and quiz answers, or to draw a plot when a picture explains better than words. T
 save it as a PNG at the top level of $OUTPUT_DIR; it appears in your answer where you made it, \
 so refer to it as the plot above. Keep plots simple, with labelled axes. They can open the code, \
 so don't repeat it in your answer."""
+
+# The step shown when an edit to a note could not be made (the model is told why and may retry).
+NOTE_FAILED = "Could not write the note"
 
 # What a Socratic session's first turn asks for, when the reader typed nothing.
 SOCRATIC_START = "Start a Socratic session about what they pointed at: ask your first question."
@@ -802,6 +806,8 @@ async def stream_answer(
     container: str | None = None
     # Whether the newest step is a code run, so that runs in a row share one step.
     in_run = False
+    # Set while an edit_note call is being written, until the chat is told what it writes.
+    naming_note = False
 
     for n in range(MAX_ROUNDS):
         last_round = n == MAX_ROUNDS - 1
@@ -862,6 +868,26 @@ async def stream_answer(
                             for image_id in await fetch_plots(client, files, images):
                                 in_run = False
                                 yield {"type": "text", "text": plot_markdown(image_id)}
+                    elif (
+                        event.type == "content_block_start"
+                        and getattr(event.content_block, "name", None) == EDIT_NOTE_TOOL["name"]
+                    ):
+                        # A note takes a while to write: say what, once its name has arrived.
+                        in_run = False
+                        naming_note = True
+                    elif event.type == "input_json" and naming_note:
+                        snapshot = getattr(event, "snapshot", None)
+                        if isinstance(snapshot, dict) and "text" in snapshot:
+                            naming_note = False
+                            yield {"type": "step", "text": writing_step(toolbox, snapshot)}
+                    elif (
+                        event.type == "content_block_stop"
+                        and naming_note
+                        and getattr(event.content_block, "name", None) == EDIT_NOTE_TOOL["name"]
+                    ):
+                        naming_note = False
+                        raw = getattr(event.content_block, "input", None)
+                        yield {"type": "step", "text": writing_step(toolbox, raw or {})}
                     elif event.type == "thinking" and event.thinking:
                         yield {"type": "thinking", "text": event.thinking}
                     elif (
@@ -967,6 +993,7 @@ async def stream_answer(
                 try:
                     said, edit = toolbox.edit_note(block.input)
                 except ToolError as error:
+                    yield {"type": "step", "text": NOTE_FAILED}
                     results.append(tool_error(block.id, str(error)))
                     continue
                 yield edit

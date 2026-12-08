@@ -13,14 +13,37 @@ const PAST: Record<string, string> = {
   [CODE_STEP]: 'Ran code',
 }
 
+/**
+ * Steps the backend sends while the model writes one of the reader's notes ("Creating Exam
+ * schedule", "Editing Formula sheet › Fourier"), with their past tense. Once the edit is made, its
+ * row in the chat takes the step's place.
+ */
+const NOTE_STEPS: [RegExp, string][] = [
+  [/^Creating /, 'Created '],
+  [/^Adding to /, 'Added to '],
+  [/^Editing /, 'Edited '],
+  [/^Writing a note$/, 'Wrote a note'],
+]
+
+/** Whether a step is the model writing a note (see NOTE_STEPS). */
+export function noteStep(text: string): boolean {
+  return NOTE_STEPS.some(([pattern]) => pattern.test(text))
+}
+
+function pastOf(text: string): string | undefined {
+  if (text in PAST) return PAST[text]
+  const found = NOTE_STEPS.find(([pattern]) => pattern.test(text))
+  return found && text.replace(found[0], found[1])
+}
+
 /** Whether a step is one that runs a while, so it reads "…ing…" until it ends. */
 export function ongoing(text: string): boolean {
-  return text in PAST
+  return pastOf(text) !== undefined
 }
 
 /** A step's label: "Writing a quiz…" while it runs, "Wrote a quiz" once it is done. */
 export function stepLabel(text: string, running: boolean): string {
-  const past = PAST[text]
+  const past = pastOf(text)
   if (!past) return text
   return running ? `${text}…` : past
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { NoteEdit } from './api'
 import { renderMarkdown } from './markdown'
 import { lineDiff, noteFileName, noteSections, noteTitle } from './notes'
+import { ongoing, stepLabel } from './steps'
 import { askRequest, chatOf, Workspace } from './workspace.svelte'
 
 describe('noteSections', () => {
@@ -127,4 +128,28 @@ describe('notes in the workspace', () => {
     expect(await ws.undoEdit(topic.id, answer.id, 0)).toBe('The note was changed after this edit')
     expect(answer.edits![0].undone).toBeUndefined()
   })
+})
+
+it('says what a note is being written about, then that it was', () => {
+  expect(ongoing('Creating Exam schedule')).toBe(true)
+  expect(stepLabel('Creating Exam schedule', true)).toBe('Creating Exam schedule…')
+  expect(stepLabel('Editing Formula sheet › Fourier', false)).toBe('Edited Formula sheet › Fourier')
+  expect(stepLabel('Adding to Plan', false)).toBe('Added to Plan')
+  expect(ongoing('Read book.pdf, p. 4')).toBe(false)
+})
+
+it('replaces the writing step with the edit once it is made', async () => {
+  const ws = new Workspace()
+  ws.noteApi = { create: async () => ({ id: 'n000000000000001', revision: 1 }), undo: async () => ({ id: '', text: '', revision: 1 }) }
+  await ws.newNote()
+  const topic = ws.activeTopic!
+  topic.draft = 'Plan my week'
+  await ws.ask(topic.id, undefined, async function* () {
+    yield { type: 'step', text: 'Read lecture 9.pdf, p. 3' }
+    yield { type: 'step', text: 'Creating Week plan' }
+    yield { type: 'note', edit: { doc: 'n000000000000002', name: 'Week plan', action: 'create', section: 'Week plan', before: '', after: '# Week plan', revision: 1, created: true } }
+  })
+  const answer = chatOf(topic).messages.at(-1)!
+  expect(answer.steps).toEqual(['Read lecture 9.pdf, p. 3'])
+  expect(answer.edits).toHaveLength(1)
 })

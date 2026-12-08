@@ -98,7 +98,8 @@
       clearTimeout(hideTimer)
       return
     }
-    const next = target.closest?.('.katex')
+    // Not maths in names and headings (tabs, the outline, the sidebar), which are buttons.
+    const next = target.closest?.('.inline-maths') ? null : target.closest?.('.katex')
     if (next && latexOf(next)) show(next)
     else if (formula) hideSoon()
   }

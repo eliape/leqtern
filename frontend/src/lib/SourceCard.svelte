@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { renderMaths } from './markdown'
   import type { CardHover } from './cardHover.svelte'
   import { lastChatLabel } from './lastChat'
   import { chatTitle, type Chat, type Workspace } from './workspace.svelte'
@@ -87,7 +88,7 @@
       onhover?.(false)
     }}
   >
-    <div class="source-title">{workspace.docName(id)}</div>
+    <div class="source-title"><span class="inline-maths">{@html renderMaths(workspace.docName(id), { inline: true })}</span></div>
     <div class="source-kind">{kindLabel(id)}{pagesLabel(id)}</div>
     <!-- The file it came from, on a second card while the icon (or that card) is hovered. -->
     <div class="info">

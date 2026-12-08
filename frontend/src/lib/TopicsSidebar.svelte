@@ -6,6 +6,7 @@
   // A box with a lid.
   const ARCHIVE_ICON = 'M3 4h18v4H3zM5 8v12h14V8M10 12h4'
   import { marquee } from './marquee'
+  import { renderMaths } from './markdown'
   import { confirmDeleteTopic } from './deleteTopic'
   import { fetchNote } from './api'
   import { downloadNote, flushNotes } from './notes'
@@ -541,7 +542,7 @@
                       onpointerleave={() => card.leave()}
                     >
                       <button type="button" class="topic" onclick={() => workspace.openDoc(id)}>
-                        <span class="name" use:marquee><span>{name}</span></span>
+                        <span class="name" use:marquee><span><span class="inline-maths">{@html renderMaths(name, { inline: true })}</span></span></span>
                       </button>
                       <button
                         type="button"
