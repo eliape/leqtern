@@ -49,7 +49,22 @@ export function stepLabel(text: string, running: boolean): string {
 }
 
 /** A lookup step about one source, so it can show the source's display name (and pages read). */
-export type SourceStep = { verb: string; doc: string; cites?: Cite[] }
+export type SourceStep = { verb: string; doc: string; cites?: Cite[]; more?: string }
+
+/**
+ * A note read by section: "Read Plan, § Week 1 and 2 more sections" (the icon opens Week 1), or
+ * "Read Plan" when only its title section was read.
+ */
+function noteRead(text: string, names: string[]): SourceStep | undefined {
+  for (const doc of [...names].sort((a, b) => b.length - a.length)) {
+    if (!text.startsWith(`Read ${doc}`)) continue
+    const rest = text.slice(`Read ${doc}`.length)
+    if (!rest) return { verb: 'Read', doc, cites: [{ doc, page: 1 }] }
+    const section = /^, § (.+?)( and \d+ more sections?)?$/.exec(rest)
+    if (section) return { verb: 'Read', doc, cites: [{ doc, page: 1, heading: section[1] }], more: section[2] }
+  }
+  return undefined
+}
 
 /**
  * "Read book.pdf, pp. 3–5" or "Looked at the outline of book.pdf", for a PDF of the topic
@@ -59,7 +74,7 @@ export function sourceStep(text: string, names: string[]): SourceStep | undefine
   const outline = /^Looked at the outline of (.+)$/.exec(text)
   if (outline && names.includes(outline[1])) return { verb: 'Looked at the outline of', doc: outline[1] }
   const read = /^Read (.+), pp?\. ([\d–, ]+)$/.exec(text)
-  if (!read || !names.includes(read[1])) return undefined
+  if (!read || !names.includes(read[1])) return noteRead(text, names)
   const pages: number[] = []
   for (const part of read[2].split(',')) {
     const [from, to = from] = part.split('–').map((n) => Number(n.trim()))

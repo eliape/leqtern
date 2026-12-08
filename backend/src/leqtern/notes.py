@@ -71,6 +71,20 @@ def section_title(section: Section) -> str:
     return section.title or "(start)"
 
 
+def title_section(texts: list[str]) -> int | None:
+    """
+    The number of the section that is the note's title: its first heading, when that is a #
+    heading. The chat leaves it out where it names a section, as it repeats the note's name.
+    """
+    for i, text in enumerate(texts):
+        heading = HEADING.match(text.split("\n", 1)[0])
+        if heading:
+            return i + 1 if len(heading.group(1)) == 1 else None
+        if text.strip():
+            return None
+    return None
+
+
 def join_sections(parts: list[str]) -> str:
     """Sections back into a note, a blank line between each."""
     kept = [p.strip("\n") for p in parts if p.strip()]

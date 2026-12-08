@@ -22,6 +22,8 @@ export type PageContext = Pick & {
   kind?: 'note'
   pageLabel?: string
   section?: string
+  /** A note's title section (its opening # heading), which the chip names by the note alone. */
+  title?: boolean
   /** Text the PDF has around the spot. */
   nearbyText?: string
   /**
