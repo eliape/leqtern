@@ -215,6 +215,7 @@
       page: n,
       pageLabel: label,
       section: section.title || undefined,
+      ...(n === 1 && section.level === 1 && { title: true }),
       ...(pick?.selection && { selection: pick.selection }),
       pageTexts: [{ page: n, label, text: section.text }],
     })

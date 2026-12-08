@@ -34,4 +34,17 @@ describe('sourceStep', () => {
     expect(sourceStep('Searched for “x”', names)).toBeUndefined()
     expect(sourceStep('Read other.pdf, p. 2', names)).toBeUndefined()
   })
+
+  it('reads note sections with the first heading and a book icon', () => {
+    const notes = ['Plan', 'Plan B']
+    expect(sourceStep('Read Plan B, § Week 1 and 2 more sections', notes)).toEqual({
+      verb: 'Read',
+      doc: 'Plan B',
+      cites: [{ doc: 'Plan B', page: 1, heading: 'Week 1' }],
+      more: ' and 2 more sections',
+    })
+    expect(sourceStep('Read Plan, § $x$ rules', notes)?.cites).toEqual([{ doc: 'Plan', page: 1, heading: '$x$ rules' }])
+    expect(sourceStep('Read Plan', notes)).toEqual({ verb: 'Read', doc: 'Plan', cites: [{ doc: 'Plan', page: 1 }] })
+    expect(sourceStep('Read Planet', notes)).toBeUndefined()
+  })
 })
