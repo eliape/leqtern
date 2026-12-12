@@ -19,6 +19,10 @@ dependencies = [
 embeddings = [
     "sentence-transformers>=6.1.0",
 ]
+# LLM_MODE=subscription: Claude through Claude Code on your own Claude plan (see src/leqtern/llm).
+subscription = [
+    "claude-agent-sdk>=0.2.193",
+]
 
 [dependency-groups]
 dev = [

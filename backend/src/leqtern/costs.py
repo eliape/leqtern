@@ -237,6 +237,10 @@ def report(
     first = datetime.fromtimestamp(calls[0].at).strftime("%Y-%m-%d %H:%M")
     last = datetime.fromtimestamp(calls[-1].at).strftime("%Y-%m-%d %H:%M")
     out(f"{len(calls)} API calls from {first} to {last}: {cents(sum(c.cost for c in calls))}")
+    plan = [c for c in calls if c.billed == "plan"]
+    if plan:
+        # LLM_MODE=subscription: these used the Claude plan's limits, not API credit.
+        out(f"  of which {len(plan)} on your Claude plan, worth {cents(sum(c.cost for c in plan))}")
 
     out("")
     out("Questions")
