@@ -1,7 +1,17 @@
-"""Stand-ins for the Anthropic client that return scripted responses."""
+"""
+Stand-ins for the Anthropic client that return scripted responses. Each is also the backend's
+API mode wrapped around itself (an ApiLLM), so it can be passed wherever an LLM goes.
+"""
 
 from types import SimpleNamespace
 from typing import Any
+
+from leqtern.llm.api import ApiLLM
+
+
+class FakeLLM(ApiLLM):
+    def __init__(self) -> None:
+        super().__init__(self)
 
 
 def usage(input: int = 100, output: int = 20, cache_read: int = 0, cache_write: int = 0):
@@ -110,10 +120,11 @@ class FakeFiles:
         self.deleted.append(file_id)
 
 
-class FakeAnswerClient:
+class FakeAnswerClient(FakeLLM):
     """Each call to beta.messages.stream returns the next scripted turn."""
 
     def __init__(self, turns: list[tuple[list, str]]) -> None:
+        super().__init__()
         self.turns = list(turns)
         self.requests: list[dict[str, Any]] = []
         self.beta = SimpleNamespace(messages=SimpleNamespace(stream=self._stream))
@@ -126,10 +137,11 @@ class FakeAnswerClient:
         return FakeStream(content, stop)
 
 
-class FakeIndexClient:
+class FakeIndexClient(FakeLLM):
     """messages.parse returns what `respond(kwargs)` gives as the parsed output."""
 
     def __init__(self, respond) -> None:
+        super().__init__()
         self.respond = respond
         self.requests: list[dict[str, Any]] = []
         self.messages = SimpleNamespace(parse=self._parse)

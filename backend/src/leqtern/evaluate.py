@@ -33,13 +33,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from anthropic import AsyncAnthropic
 from pydantic import BaseModel
 
 from .ask import AskRequest, Context, Turn, stream_answer
 from .config import get_settings
 from .index import Indexer
 from .library import DocInfo, Library
+from .llm import LLM, make_llm
 from .tools import Toolbox, topic_docs
 from .usage import Call, UsageLog
 
@@ -121,7 +121,7 @@ def cited_pages(answer: str, name: str) -> set[int]:
 
 
 async def ask_one(
-    client: AsyncAnthropic,
+    client: LLM,
     library: Library,
     indexer: Indexer,
     usage: UsageLog,
@@ -178,8 +178,8 @@ async def evaluate(
     pdfs: list[Path],
     questions: list[Question],
     data_dir: Path,
-    answer_client: AsyncAnthropic,
-    index_client: Callable[[], AsyncAnthropic | None],
+    answer_client: LLM,
+    index_client: Callable[[], LLM | None],
     topic: str = "Evaluation",
     log: Callable[[str], None] = print,
 ) -> dict[str, Any]:
@@ -258,10 +258,9 @@ def main() -> None:
     parser.add_argument("--data", type=Path, default=Path("data/eval"))
     parser.add_argument("--topic", default="Evaluation")
     args = parser.parse_args()
-    key = get_settings().anthropic_api_key
-    if not key:
+    client = make_llm(get_settings())
+    if client is None:
         raise SystemExit("Add ANTHROPIC_API_KEY to backend/.env first.")
-    client = AsyncAnthropic(api_key=key)
     questions = [Question.model_validate(q) for q in json.loads(args.questions.read_text())]
     report = asyncio.run(
         evaluate(args.pdfs, questions, args.data, client, lambda: client, args.topic)

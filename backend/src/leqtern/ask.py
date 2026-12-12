@@ -4,22 +4,22 @@ on (and the spot they pointed at), a compact map of the topic's documents,
 and tools to search the indexes and read pages, and decides what to look up.
 """
 
-import asyncio
 import base64
 import io
 import time
 import uuid
 from collections import defaultdict
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from pathlib import Path
 from typing import Any, Literal
 
-from anthropic import AsyncAnthropic
 from PIL import Image
 from pydantic import BaseModel, Field, ValidationError
 
 from .hints import HINTS_TOOL, Hints, HintsInput, OpenCard, answer_text, giveaways, open_text
 from .library import labelled_page as page_name
+from .llm import LLM, Event, Round, Tool, ToolReply
 from .quiz import (
     MAX_TYPED_SHARE,
     QUIZ_TOOL,
@@ -31,16 +31,6 @@ from .quiz import (
     quiz_text,
     results_text,
 )
-from .sandbox import (
-    CODE_CALLS,
-    CODE_RESULTS,
-    CODE_STEP,
-    CODE_TOOL,
-    code_of,
-    fetch_plots,
-    plot_markdown,
-    result_of,
-)
 from .tools import (
     EDIT_NOTE_TOOL,
     TOOLS,
@@ -48,7 +38,7 @@ from .tools import (
     ToolError,
     TopicDoc,
     catalogue,
-    lookup,
+    lookup_tools,
     overview,
     writing_step,
 )
@@ -645,9 +635,6 @@ def map_block(docs: list[TopicDoc], current: str | None) -> dict[str, Any] | Non
     return text_block(text) if text else None
 
 
-Event = dict[str, Any]
-
-
 # Rough sizes for logging what a question is made of: characters per token of text, and
 # pixels per token of an image.
 CHARS_PER_TOKEN = 3.5
@@ -686,11 +673,6 @@ def question_parts(
     return dict(sizes)
 
 
-def round_first(first_text: float | None, before: float | None) -> float | None:
-    """The time to the first text, if it arrived in this round."""
-    return round(first_text, 2) if first_text is not None and before is None else None
-
-
 def question_details(request: AskRequest) -> dict[str, Any]:
     """What the newest question asked for, logged with its calls to split costs by it."""
     newest = request.messages[-1] if request.messages else None
@@ -710,17 +692,6 @@ def question_details(request: AskRequest) -> dict[str, Any]:
         "turns": len(request.messages),
         "chat_id": request.chat_id,
     }
-
-
-def record_stopped(
-    usage: UsageLog, stream: Any, model: str, seconds: float, **details: Any
-) -> None:
-    """Log a call the reader stopped, from what the stream had reported when it was stopped."""
-    try:
-        snapshot = stream.current_message_snapshot
-    except Exception:
-        return  # Stopped before the model began: nothing was reported yet.
-    usage.record(call_from_response("answer", model, snapshot, seconds, stopped=True, **details))
 
 
 def written_quiz(raw: Any, typed_share: float = MAX_TYPED_SHARE) -> Quiz | None:
@@ -749,12 +720,8 @@ def leak_error(hints: list[int]) -> str:
     )
 
 
-def tool_error(tool_use_id: str, message: str) -> dict[str, Any]:
-    return {"type": "tool_result", "tool_use_id": tool_use_id, "content": message, "is_error": True}
-
-
 async def stream_answer(
-    client: AsyncAnthropic,
+    llm: LLM,
     request: AskRequest,
     toolbox: Toolbox,
     usage: UsageLog | None = None,
@@ -772,8 +739,6 @@ async def stream_answer(
     Code the model runs comes as a "Running code" step, then {"type": "code"} events with the
     code and its output; plots it saves are kept in `images` and put in the text.
     """
-    # Hints or a quiz that give their answer away are sent back once to be rewritten.
-    sent_back: set[str] = set()
     aliases = {d.info.id: d.alias for d in toolbox.docs.values()}
     newest = request.messages[-1].context if request.messages else None
     current = aliases.get(newest.doc_id or "") if newest else None
@@ -785,14 +750,8 @@ async def stream_answer(
         for block in (notes, topic_map):
             if block:
                 messages[-1]["content"].insert(0, block)
-    tools = [
-        *(TOOLS if toolbox.docs else []),
-        HINTS_TOOL,
-        QUIZ_TOOL,
-        CODE_TOOL,
-        *([EDIT_NOTE_TOOL] if toolbox.notes else []),
-    ]
     socratic = bool(request.messages) and request.messages[-1].mode == "socratic"
+    tools = answer_tools(toolbox, socratic, request.typed_share)
     parts = (
         question_parts(messages[-1]["content"], map=[topic_map], notes=[notes])
         if messages and messages[-1]["role"] == "user"
@@ -804,211 +763,41 @@ async def stream_answer(
     began = time.monotonic()
     first_text: float | None = None
     details = {**question_details(request), "question": uuid.uuid4().hex[:12]}
-    # The sandbox the code runs in, kept for the rest of the answer once the model has used it.
-    container: str | None = None
-    # Whether the newest step is a code run, so that runs in a row share one step.
-    in_run = False
-    # Set while an edit_note call is being written, until the chat is told what it writes.
-    naming_note = False
 
-    for n in range(MAX_ROUNDS):
-        last_round = n == MAX_ROUNDS - 1
-        options: dict[str, Any] = {}
-        if tools:
-            options["tools"] = tools
-            options["tool_choice"] = {"type": "none" if last_round else "auto"}
-        if n > 0:
-            # Cache the conversation so far once a lookup has started, so later rounds reread
-            # it cheaply. Most questions take one round, where caching it would cost 25% extra.
-            options["cache_control"] = {"type": "ephemeral"}
-        if container:
-            options["container"] = container
-        call_began = time.monotonic()
-        # The time to the first text goes on the round it arrived in.
-        text_before = first_text
-        async with client.beta.messages.stream(
-            model=model,
-            max_tokens=64000,
-            system=system,  # type: ignore[arg-type]
-            messages=messages,
-            thinking=THINKING,  # type: ignore[arg-type]
-            output_config={"effort": request.effort},
-            # If a safety check declines the request, the API retries it on a suitable model.
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-            **options,
-        ) as stream:
-            try:
-                async for event in stream:
-                    if event.type == "text":
-                        if first_text is None:
-                            first_text = time.monotonic() - began
-                        in_run = False
-                        yield {"type": "text", "text": event.text}
-                    elif event.type == "content_block_start" and (
-                        event.content_block.type == "server_tool_use"
-                        and event.content_block.name in CODE_CALLS
-                        and not in_run
-                    ):
-                        in_run = True
-                        yield {"type": "step", "text": CODE_STEP}
-                    elif event.type == "content_block_stop" and (
-                        event.content_block.type == "server_tool_use"
-                        and event.content_block.name in CODE_CALLS
-                    ):
-                        code = code_of(event.content_block)
-                        if code:
-                            yield {"type": "code", "code": code}
-                    elif (
-                        event.type == "content_block_stop"
-                        and event.content_block.type in CODE_RESULTS
-                    ):
-                        output, files = result_of(event.content_block)
-                        if output:
-                            yield {"type": "code", "output": output}
-                        if files and images:
-                            for image_id in await fetch_plots(client, files, images):
-                                in_run = False
-                                yield {"type": "text", "text": plot_markdown(image_id)}
-                    elif (
-                        event.type == "content_block_start"
-                        and getattr(event.content_block, "name", None) == EDIT_NOTE_TOOL["name"]
-                    ):
-                        # A note takes a while to write: say what, once its name has arrived.
-                        in_run = False
-                        naming_note = True
-                    elif event.type == "input_json" and naming_note:
-                        snapshot = getattr(event, "snapshot", None)
-                        if isinstance(snapshot, dict) and "text" in snapshot:
-                            naming_note = False
-                            yield {"type": "step", "text": writing_step(toolbox, snapshot)}
-                    elif (
-                        event.type == "content_block_stop"
-                        and naming_note
-                        and getattr(event.content_block, "name", None) == EDIT_NOTE_TOOL["name"]
-                    ):
-                        naming_note = False
-                        raw = getattr(event.content_block, "input", None)
-                        yield {"type": "step", "text": writing_step(toolbox, raw or {})}
-                    elif event.type == "thinking" and event.thinking:
-                        yield {"type": "thinking", "text": event.thinking}
-                    elif (
-                        event.type == "content_block_start"
-                        and getattr(event.content_block, "name", None) == QUIZ_TOOL["name"]
-                    ):
-                        # A quiz takes a while to write: say so meanwhile.
-                        in_run = False
-                        yield {"type": "step", "text": "Writing a quiz"}
-            except (asyncio.CancelledError, GeneratorExit):
-                # The reader stopped the answer: leaving the stream closes it, so the model
-                # stops writing. Log what the call cost so far (output is only counted at the end).
-                if usage:
-                    record_stopped(
-                        usage,
-                        stream,
-                        model,
-                        time.monotonic() - call_began,
-                        **details,
-                        round_no=n,
-                        first_text=round_first(first_text, text_before),
-                    )
-                raise
-            final = await stream.get_final_message()
-        sandbox = getattr(final, "container", None)
-        if sandbox:
-            container = sandbox.id
-        tool_uses = [b for b in final.content if b.type == "tool_use"]
+    def log(r: Round) -> None:
         if usage:
             usage.record(
                 call_from_response(
                     "answer",
                     model,
-                    final,
-                    time.monotonic() - call_began,
+                    r.response,
+                    r.seconds,
                     **details,
-                    round_no=n,
-                    tools=[b.name for b in tool_uses],
-                    parts=parts if n == 0 else {},
-                    first_text=round_first(first_text, text_before),
+                    round_no=r.round_no,
+                    tools=r.tools,
+                    parts=parts if r.round_no == 0 and not r.stopped else {},
+                    first_text=r.first_text,
+                    stopped=r.stopped,
                 )
             )
 
-        if final.stop_reason == "refusal":
-            yield {"type": "text", "text": "\n\n(The model declined to answer this.)"}
-            break
-        if final.stop_reason == "max_tokens":
-            yield {"type": "text", "text": "\n\n(The answer was cut off because it got too long.)"}
-            break
-        if final.stop_reason == "pause_turn":
-            # The sandbox's turn ran long: send it back as it is and the API carries on.
-            messages.append({"role": "assistant", "content": final.content})
-            continue
-        if not tool_uses:
-            break
-
-        results = []
-        shown = (HINTS_TOOL["name"], QUIZ_TOOL["name"])
-        lookups = [b for b in tool_uses if b.name not in shown]
-        for block in tool_uses:
-            if block.name == QUIZ_TOOL["name"]:
-                quiz = None if socratic else written_quiz(block.input, request.typed_share)
-                if quiz is None:
-                    why = "Not in a Socratic session." if socratic else "No usable questions."
-                    results.append(tool_error(block.id, why))
-                    continue
-                flagged = longest_right(WrittenQuiz.model_validate(block.input))
-                if flagged and "quiz" not in sent_back:
-                    sent_back.add("quiz")
-                    results.append(tool_error(block.id, longest_error(flagged)))
-                    continue
-                yield {"type": "quiz", "quiz": quiz.model_dump()}
-                results.append(
-                    {"type": "tool_result", "tool_use_id": block.id, "content": "Shown."}
-                )
-                continue
-            if block.name == HINTS_TOOL["name"]:
-                try:
-                    hints = HintsInput.model_validate(block.input)
-                except ValidationError as error:
-                    results.append(
-                        tool_error(block.id, f"Invalid hints: {error.errors()[0]['msg']}")
-                    )
-                    continue
-                leaks = giveaways(hints)
-                if leaks and "hints" not in sent_back:
-                    sent_back.add("hints")
-                    results.append(tool_error(block.id, leak_error(leaks)))
-                    continue
-                yield {
-                    "type": "hints",
-                    "hints": hints.cards(),
-                    "solution": bool(hints.solution.strip()),
-                }
-                results.append(
-                    {"type": "tool_result", "tool_use_id": block.id, "content": "Shown."}
-                )
-                continue
-            if block.name == EDIT_NOTE_TOOL["name"]:
-                if socratic:
-                    results.append(tool_error(block.id, "Not in a Socratic session."))
-                    continue
-                try:
-                    said, edit = toolbox.edit_note(block.input)
-                except ToolError as error:
-                    yield {"type": "step", "text": NOTE_FAILED}
-                    results.append(tool_error(block.id, str(error)))
-                    continue
-                yield edit
-                results.append({"type": "tool_result", "tool_use_id": block.id, "content": said})
-                continue
-            in_run = False
-            yield {"type": "step", "text": toolbox.describe(block.name, block.input)}
-            results.append(await lookup(toolbox, block))
-        if not lookups and not any(r.get("is_error") for r in results):
-            # Hints end the answer: another round would only cost a closing line.
-            break
-        messages.append({"role": "assistant", "content": final.content})
-        messages.append({"role": "user", "content": results})
+    answer = llm.converse(
+        model=model,
+        system=system,
+        messages=messages,
+        effort=request.effort,
+        tools=tools,
+        max_rounds=MAX_ROUNDS,
+        thinking=THINKING,
+        on_round=log,
+        plots=images,
+    )
+    # Closed with this generator when the reader stops the answer, so the call stops too.
+    async with aclosing(answer):
+        async for event in answer:
+            if event["type"] == "text" and first_text is None:
+                first_text = time.monotonic() - began
+            yield event
 
     yield {
         "type": "done",
@@ -1016,3 +805,70 @@ async def stream_answer(
         "first_text_seconds": round(first_text, 2) if first_text is not None else None,
         "pages_read": [f"{alias} p. {page}" for alias, page in toolbox.pages_read],
     }
+
+
+def answer_tools(toolbox: Toolbox, socratic: bool, typed_share: float) -> list[Tool]:
+    """
+    The tools an answer can use: lookups (when the topic has documents), hints, quizzes and,
+    when the topic has notes, editing them. Hints or a quiz that give their answer away are
+    sent back once to be rewritten.
+    """
+    sent_back: set[str] = set()
+
+    async def make_quiz(raw: dict[str, Any]) -> AsyncIterator[Event | ToolReply]:
+        quiz = None if socratic else written_quiz(raw, typed_share)
+        if quiz is None:
+            why = "Not in a Socratic session." if socratic else "No usable questions."
+            yield ToolReply(why, is_error=True, shown=True)
+            return
+        flagged = longest_right(WrittenQuiz.model_validate(raw))
+        if flagged and "quiz" not in sent_back:
+            sent_back.add("quiz")
+            yield ToolReply(longest_error(flagged), is_error=True, shown=True)
+            return
+        yield {"type": "quiz", "quiz": quiz.model_dump()}
+        yield ToolReply("Shown.", shown=True)
+
+    async def show_hints(raw: dict[str, Any]) -> AsyncIterator[Event | ToolReply]:
+        try:
+            hints = HintsInput.model_validate(raw)
+        except ValidationError as error:
+            yield ToolReply(f"Invalid hints: {error.errors()[0]['msg']}", is_error=True, shown=True)
+            return
+        leaks = giveaways(hints)
+        if leaks and "hints" not in sent_back:
+            sent_back.add("hints")
+            yield ToolReply(leak_error(leaks), is_error=True, shown=True)
+            return
+        yield {"type": "hints", "hints": hints.cards(), "solution": bool(hints.solution.strip())}
+        yield ToolReply("Shown.", shown=True)
+
+    async def edit_note(raw: dict[str, Any]) -> AsyncIterator[Event | ToolReply]:
+        if socratic:
+            yield ToolReply("Not in a Socratic session.", is_error=True)
+            return
+        try:
+            said, edit = toolbox.edit_note(raw)
+        except ToolError as error:
+            yield {"type": "step", "text": NOTE_FAILED}
+            yield ToolReply(str(error), is_error=True)
+            return
+        yield edit
+        yield ToolReply(said)
+
+    def writing_quiz(_raw: dict[str, Any] | None, _done: bool) -> Event | None:
+        # A quiz takes a while to write: say so meanwhile.
+        return {"type": "step", "text": "Writing a quiz"}
+
+    def writing_note(raw: dict[str, Any] | None, done: bool) -> Event | None:
+        # A note takes a while to write: say what, once its name has arrived.
+        if raw is None or not (done or "text" in raw):
+            return None
+        return {"type": "step", "text": writing_step(toolbox, raw)}
+
+    return [
+        *(lookup_tools(toolbox, TOOLS) if toolbox.docs else []),
+        Tool(HINTS_TOOL, show_hints),
+        Tool(QUIZ_TOOL, make_quiz, preview=writing_quiz),
+        *([Tool(EDIT_NOTE_TOOL, edit_note, preview=writing_note)] if toolbox.notes else []),
+    ]

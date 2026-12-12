@@ -84,6 +84,9 @@ class Call:
     # Code runs in Anthropic's sandbox. They are billed by sandbox time, not tokens, and
     # an organisation's first 1,550 hours a month are free, so `cost` leaves them out.
     code_runs: int = 0
+    # How the call was paid for: "api" (dollars, the default) or "plan" (counted against a
+    # Claude plan's limits, LLM_MODE=subscription). `cost` is what it would cost on the API.
+    billed: str = "api"
 
     def priced(self) -> float:
         """What the call costs at today's prices, as the model that answered when we know it."""
@@ -119,6 +122,7 @@ def call_from_response(kind: str, model: str, response: Any, seconds: float, **e
         served_model=served,
         stop_reason=getattr(response, "stop_reason", None),
         code_runs=code_runs,
+        billed=getattr(response, "billed", None) or "api",
         **extra,
     )
     call.cost = call.priced()

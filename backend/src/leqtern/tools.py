@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from .index import DocIndex, Indexer, page_range, render_outline
 from .library import DocInfo, Library, page_name
+from .llm import Tool, ToolReply
 from .notes import (
     MAX_NOTE_CHARS,
     NoteConflict,
@@ -583,6 +584,23 @@ async def lookup(toolbox: Toolbox, block: Any) -> dict[str, Any]:
             "is_error": True,
         }
     return {"type": "tool_result", "tool_use_id": block.id, "content": content}
+
+
+def lookup_tools(toolbox: Toolbox, specs: list[dict[str, Any]]) -> list[Tool]:
+    """The lookup tools in `specs` as tools a model can call: each says what it looks up in
+    the chat, then gives what was found or the problem with the call."""
+
+    def runner(name: str):
+        async def run(raw: dict[str, Any]):
+            yield {"type": "step", "text": toolbox.describe(name, raw)}
+            try:
+                yield ToolReply(await toolbox.run(name, raw))
+            except ToolError as error:
+                yield ToolReply(str(error), is_error=True)
+
+        return run
+
+    return [Tool(spec, runner(spec["name"])) for spec in specs]
 
 
 def match(query: list[str], phrase: str, name: str, description: str) -> float:

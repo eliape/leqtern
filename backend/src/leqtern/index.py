@@ -14,10 +14,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
-from anthropic import AsyncAnthropic
 from pydantic import BaseModel, Field, ValidationError
 
 from .library import DocInfo, Library, page_name
+from .llm import LLM
 from .usage import UsageLog, call_from_response
 
 logger = logging.getLogger(__name__)
@@ -380,7 +380,7 @@ class Indexer:
         self,
         library: Library,
         usage: UsageLog,
-        client_factory: Callable[[], AsyncAnthropic | None],
+        client_factory: Callable[[], LLM | None],
     ) -> None:
         self.library = library
         self.usage = usage
@@ -516,14 +516,14 @@ class Indexer:
         doc = self.library.get(doc_id)
         if doc is None:
             raise ValueError(f"Unknown document {doc_id}")
-        client = self.client_factory()
-        if client is None:
+        llm = self.client_factory()
+        if llm is None:
             raise RuntimeError("No API key: add ANTHROPIC_API_KEY to backend/.env.")
         done_before = self.get(doc_id)
         if done_before and done_before.complete:
             # Only its kind is missing. The title and summary stay as they were, so the
             # answering model's cached map changes as little as possible.
-            summary = await self.summarize(client, doc, done_before)
+            summary = await self.summarize(llm, doc, done_before)
             done_before.kind = summary.kind
             self._save(done_before)
             self.status[doc_id] = self.doc_status(doc_id)
@@ -543,7 +543,7 @@ class Indexer:
 
         async def run(start: int, end: int) -> None:
             async with gate:
-                chunk = await self.index_chunk(client, doc, start, end)
+                chunk = await self.index_chunk(llm, doc, start, end)
             async with lock:
                 index.chunks.append(
                     ChunkRecord(start_page=start, end_page=end, summary=chunk.summary)
@@ -566,7 +566,7 @@ class Indexer:
         # Again over the whole document, now that every chunk's headings are in.
         index.sections = merge_sections(index.sections)
         match_capitals(index.sections)
-        summary = await self.summarize(client, doc, index)
+        summary = await self.summarize(llm, doc, index)
         apply_heading_fixes(index.sections, summary.heading_fixes)
         set_ends(index.sections, doc.page_count)
         index.title, index.summary, index.complete = summary.title, summary.summary, True
@@ -579,14 +579,12 @@ class Indexer:
         }
         return index
 
-    async def index_chunk(
-        self, client: AsyncAnthropic, doc: DocInfo, start: int, end: int
-    ) -> ChunkIndex:
+    async def index_chunk(self, llm: LLM, doc: DocInfo, start: int, end: int) -> ChunkIndex:
         content = await chunk_content(self.library, doc, start, end)
         prompt = CHUNK_PROMPT.format(start=start, end=end, name=doc.name, count=doc.page_count)
         content.append({"type": "text", "text": prompt})
         began = time.monotonic()
-        response = await client.messages.parse(
+        response = await llm.parse(
             model=INDEX_MODEL,
             max_tokens=16000,
             messages=[{"role": "user", "content": content}],  # type: ignore[list-item]
@@ -611,14 +609,14 @@ class Indexer:
             )
         return clamp_chunk(response.parsed_output, start, end)
 
-    async def summarize(self, client: AsyncAnthropic, doc: DocInfo, index: DocIndex) -> DocSummary:
+    async def summarize(self, llm: LLM, doc: DocInfo, index: DocIndex) -> DocSummary:
         outline = render_outline(doc, index, with_entries=False)
         chunks = "\n".join(f"pp. {c.start_page}–{c.end_page}: {c.summary}" for c in index.chunks)
         text = (
             f"{SUMMARY_PROMPT.format(name=doc.name, count=doc.page_count)}\n\n{chunks}\n\n{outline}"
         )
         began = time.monotonic()
-        response = await client.messages.parse(
+        response = await llm.parse(
             model=INDEX_MODEL,
             max_tokens=4000,
             messages=[{"role": "user", "content": text}],

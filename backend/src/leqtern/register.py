@@ -20,11 +20,11 @@ import uuid
 from pathlib import Path
 from typing import Any, Literal
 
-from anthropic import AsyncAnthropic
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from .ask import AskRequest, Turn, describe
 from .hints import answer_text
+from .llm import LLM
 from .quiz import LETTERS, QuizRecord, score
 from .tools import terms
 from .usage import UsageLog, call_from_response
@@ -638,7 +638,7 @@ def apply(
 
 
 async def write_notes(
-    client: AsyncAnthropic,
+    llm: LLM,
     register: Register,
     request: DiscussionRequest,
     doc_names: dict[str, str],
@@ -663,7 +663,7 @@ async def write_notes(
         transcript=transcript(turns),
     )
     began = time.monotonic()
-    response: Any = await client.messages.parse(
+    response: Any = await llm.parse(
         model=REGISTER_MODEL,
         max_tokens=2000,
         messages=[{"role": "user", "content": prompt}],
@@ -796,7 +796,7 @@ def apply_tidy(
 
 
 async def tidy(
-    client: AsyncAnthropic,
+    llm: LLM,
     register: Register,
     topic: str,
     doc_names: dict[str, str],
@@ -811,7 +811,7 @@ async def tidy(
         topic=topic, docs=", ".join(doc_names) or "(none named)", notes=register_text(notes)
     )
     began = time.monotonic()
-    response: Any = await client.messages.parse(
+    response: Any = await llm.parse(
         model=REGISTER_MODEL,
         max_tokens=8000,
         messages=[{"role": "user", "content": prompt}],

@@ -20,11 +20,11 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
 import numpy as np
-from anthropic import AsyncAnthropic
 from pydantic import BaseModel, Field
 from rapidfuzz import fuzz
 
 from .deck import CardDraft, CardType
+from .llm import LLM
 from .usage import UsageLog, call_from_response
 
 logger = logging.getLogger(__name__)
@@ -443,7 +443,7 @@ def card_text(card: CardDraft) -> str:
 
 
 async def adjudicate(
-    client: AsyncAnthropic,
+    llm: LLM,
     pairs: list[tuple[CardDraft, CardDraft]],
     usage: UsageLog | None = None,
     batch: str | None = None,
@@ -456,7 +456,7 @@ async def adjudicate(
         for n, (new, old) in enumerate(pairs)
     )
     began = time.monotonic()
-    response: Any = await client.messages.parse(
+    response: Any = await llm.parse(
         model=DEDUP_MODEL,
         max_tokens=4000,
         messages=[{"role": "user", "content": DEDUP_PROMPT.format(pairs=listed)}],
