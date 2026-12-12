@@ -43,6 +43,7 @@ from .tools import (
     writing_step,
 )
 from .usage import UsageLog, call_from_response
+from .visuals import VISUAL_TOOL, Visuals, visual_preview, visual_tool_run
 
 # The default answering model; ANSWER_MODEL in backend/.env overrides it.
 MODEL = "claude-opus-5-5"
@@ -220,10 +221,14 @@ sources: don't cite them, and read the pages before relying on them.
 
 Running code: you can run Python in a sandbox (numpy, sympy, scipy, matplotlib). Use it when it \
 helps, not by habit: to check a calculation or derivation before you give it, in answers, hints \
-and quiz answers, or to draw a plot when a picture explains better than words. To show a plot, \
-save it as a PNG at the top level of $OUTPUT_DIR; it appears in your answer where you made it, \
-so refer to it as the plot above. Keep plots simple, with labelled axes. They can open the code, \
-so don't repeat it in your answer."""
+and quiz answers, or to compute what a figure shows. They can open the code, so don't repeat it \
+in your answer.
+
+Figures: when a picture explains better than words, draw it with show_visual: a chart, or an \
+interactive demo when playing with a parameter builds intuition (a Bloch sphere with sliders \
+for its angles, a wave whose frequency they set). Keep it simple, with labelled axes. Only for \
+what it can't draw, save a matplotlib PNG at the top level of $OUTPUT_DIR; it appears where you \
+made it."""
 
 # The step shown when an edit to a note could not be made (the model is told why and may retry).
 NOTE_FAILED = "Could not write the note"
@@ -729,6 +734,7 @@ async def stream_answer(
     notes: dict[str, Any] | None = None,
     earlier_work: str = "",
     images: Path | None = None,
+    visuals: Visuals | None = None,
 ) -> AsyncIterator[Event]:
     """
     Yield the answer as events: {"type": "text"} pieces as they arrive, {"type": "thinking"}
@@ -751,7 +757,9 @@ async def stream_answer(
             if block:
                 messages[-1]["content"].insert(0, block)
     socratic = bool(request.messages) and request.messages[-1].mode == "socratic"
-    tools = answer_tools(toolbox, socratic, request.typed_share)
+    # JSON files the model's code saves, by name, for its visuals to show.
+    outputs: dict[str, Any] = {}
+    tools = answer_tools(toolbox, socratic, request.typed_share, visuals, outputs)
     parts = (
         question_parts(messages[-1]["content"], map=[topic_map], notes=[notes])
         if messages and messages[-1]["role"] == "user"
@@ -791,6 +799,7 @@ async def stream_answer(
         thinking=THINKING,
         on_round=log,
         plots=images,
+        outputs=outputs,
     )
     # Closed with this generator when the reader stops the answer, so the call stops too.
     async with aclosing(answer):
@@ -807,11 +816,22 @@ async def stream_answer(
     }
 
 
-def answer_tools(toolbox: Toolbox, socratic: bool, typed_share: float) -> list[Tool]:
+def visual_tool(visuals: Visuals, outputs: dict[str, Any] | None) -> Tool:
+    run = visual_tool_run(visuals, {} if outputs is None else outputs)
+    return Tool(VISUAL_TOOL, run, preview=visual_preview)
+
+
+def answer_tools(
+    toolbox: Toolbox,
+    socratic: bool,
+    typed_share: float,
+    visuals: Visuals | None = None,
+    outputs: dict[str, Any] | None = None,
+) -> list[Tool]:
     """
-    The tools an answer can use: lookups (when the topic has documents), hints, quizzes and,
-    when the topic has notes, editing them. Hints or a quiz that give their answer away are
-    sent back once to be rewritten.
+    The tools an answer can use: lookups (when the topic has documents), hints, quizzes,
+    visuals (given where to keep them) and, when the topic has notes, editing them. Hints or a
+    quiz that give their answer away are sent back once to be rewritten.
     """
     sent_back: set[str] = set()
 
@@ -871,4 +891,5 @@ def answer_tools(toolbox: Toolbox, socratic: bool, typed_share: float) -> list[T
         Tool(HINTS_TOOL, show_hints),
         Tool(QUIZ_TOOL, make_quiz, preview=writing_quiz),
         *([Tool(EDIT_NOTE_TOOL, edit_note, preview=writing_note)] if toolbox.notes else []),
+        *([visual_tool(visuals, outputs)] if visuals else []),
     ]

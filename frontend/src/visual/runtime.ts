@@ -1,0 +1,519 @@
+/**
+ * The library the chat bot's visuals are written against, loaded into each visual's sealed
+ * frame (see lib/visualFrame.ts) as a plain script that sets the globals `leq`, `Plot` and
+ * `THREE`. It styles everything from the app's theme, so charts and 3D demos look like the rest
+ * of the chat, and tells the chat how tall the frame should be and whether the visual drew.
+ *
+ * What the model is told about it is in the backend's show_visual tool (visuals.py): keep the
+ * two in step.
+ */
+import * as RawPlot from '@observablehq/plot'
+import * as THREE from 'three'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
+import katex from 'katex'
+
+type Theme = { dark: boolean; text: string; muted: string; border: string; surface: string; background: string; accent: string; font: string }
+
+// The categorical colours, in fixed order (validated for colour-blind separation on light and
+// dark surfaces; the dark column is the same hues stepped for a dark background).
+const LIGHT = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647']
+const DARK = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263']
+
+const theme: Theme = {
+  dark: false,
+  text: '#1f2328',
+  muted: '#59636e',
+  border: '#d0d7de',
+  surface: '#ffffff',
+  background: '#f6f8fa',
+  accent: '#0969da',
+  font: 'system-ui, sans-serif',
+  ...(JSON.parse(document.getElementById('leq-theme')?.textContent || '{}') as Partial<Theme>),
+}
+const colors = theme.dark ? DARK : LIGHT
+
+// ---- Talking to the chat ------------------------------------------------------------------
+
+function tell(message: Record<string, unknown>) {
+  parent.postMessage({ leq: true, ...message }, '*')
+}
+
+let failed = false
+function fail(error: unknown) {
+  const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+  if (!failed) tell({ kind: 'error', message })
+  failed = true
+  const box = document.createElement('div')
+  box.className = 'leq-error'
+  box.textContent = "This visual didn't draw: " + message
+  document.body.append(box)
+}
+addEventListener('error', (event) => fail(event.error ?? event.message))
+addEventListener('unhandledrejection', (event) => fail(event.reason))
+
+new ResizeObserver(() => tell({ kind: 'size', height: Math.ceil(document.documentElement.getBoundingClientRect().height) })).observe(
+  document.documentElement,
+)
+
+// ---- Text with maths ----------------------------------------------------------------------
+
+/** Text with $...$ maths typeset, as HTML. */
+function texHtml(text: string): string {
+  return String(text)
+    .split(/(\$[^$]+\$)/)
+    .map((part) =>
+      /^\$[^$]+\$$/.test(part)
+        ? katex.renderToString(part.slice(1, -1), { throwOnError: false })
+        : part.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!),
+    )
+    .join('')
+}
+
+// ---- Layout -------------------------------------------------------------------------------
+
+const style = document.createElement('style')
+style.textContent = `
+  :root { color-scheme: ${theme.dark ? 'dark' : 'light'}; --plot-background: ${theme.surface}; }
+  html, body { margin: 0; background: ${theme.surface}; color: ${theme.text}; font: 14px/1.45 ${theme.font}; }
+  body { padding: 2px 0 4px; overflow: hidden; }
+  #leq-controls { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 8px; }
+  #leq-controls:empty { display: none; }
+  .leq-control { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .leq-control input[type=range] { width: 150px; accent-color: ${theme.accent}; }
+  .leq-control input[type=checkbox] { accent-color: ${theme.accent}; }
+  .leq-control select { font: inherit; color: inherit; background: ${theme.surface}; border: 1px solid ${theme.border}; border-radius: 6px; padding: 1px 4px; }
+  .leq-value { min-width: 3.5em; color: ${theme.muted}; font-variant-numeric: tabular-nums; }
+  .leq-slot + .leq-slot { margin-top: 10px; }
+  .leq-note { margin: 4px 0; }
+  .leq-scene { position: relative; border-radius: 8px; cursor: grab; touch-action: none; }
+  .leq-scene:active { cursor: grabbing; }
+  .leq-label { color: ${theme.text}; font-size: 13px; pointer-events: none; white-space: nowrap; }
+  .leq-error { color: ${theme.muted}; font-size: 13px; padding: 8px 0; }
+  svg { overflow: visible; }
+  figure { margin: 0; }
+  [aria-label="tip"] { fill: ${theme.surface}; stroke: ${theme.border}; }
+`
+document.head.append(style)
+const controlsRow = document.createElement('div')
+controlsRow.id = 'leq-controls'
+const output = document.createElement('div')
+document.body.append(controlsRow, output)
+
+function slot(): HTMLElement {
+  const div = document.createElement('div')
+  div.className = 'leq-slot'
+  output.append(div)
+  return div
+}
+
+// ---- Controls -----------------------------------------------------------------------------
+
+const draws: (() => void)[] = []
+// Inside a leq.draw function, which shows what it returns; elsewhere leq.plot shows itself.
+let drawing = 0
+let pending = false
+function redraw() {
+  if (pending) return
+  pending = true
+  requestAnimationFrame(() => {
+    pending = false
+    for (const draw of draws) draw()
+  })
+}
+
+type SliderOptions = { label?: string; min?: number; max?: number; step?: number; value?: number; format?: (v: number) => string }
+
+function control(label: string | undefined, input: HTMLElement, readout?: HTMLElement) {
+  const wrap = document.createElement('label')
+  wrap.className = 'leq-control'
+  if (label) {
+    const name = document.createElement('span')
+    name.innerHTML = texHtml(label)
+    wrap.append(name)
+  }
+  wrap.append(input)
+  if (readout) wrap.append(readout)
+  controlsRow.append(wrap)
+}
+
+function slider({ label, min = 0, max = 1, step, value, format }: SliderOptions = {}) {
+  const input = document.createElement('input')
+  input.type = 'range'
+  input.min = String(min)
+  input.max = String(max)
+  input.step = String(step ?? (max - min) / 200)
+  input.value = String(value ?? min)
+  const readout = document.createElement('span')
+  readout.className = 'leq-value'
+  const show = () => (readout.textContent = format ? format(+input.value) : String(Math.round(+input.value * 100) / 100))
+  show()
+  input.addEventListener('input', () => {
+    show()
+    redraw()
+  })
+  control(label, input, readout)
+  return {
+    get value() {
+      return +input.value
+    },
+    set value(v: number) {
+      input.value = String(v)
+      show()
+      redraw()
+    },
+  }
+}
+
+function toggle({ label, value = false }: { label?: string; value?: boolean } = {}) {
+  const input = document.createElement('input')
+  input.type = 'checkbox'
+  input.checked = value
+  input.addEventListener('change', redraw)
+  control(label, input)
+  return {
+    get value() {
+      return input.checked
+    },
+    set value(v: boolean) {
+      input.checked = v
+      redraw()
+    },
+  }
+}
+
+function select<T extends string>({ label, options, value }: { label?: string; options: T[]; value?: T }) {
+  const input = document.createElement('select')
+  for (const option of options) input.append(new Option(option, option))
+  input.value = value ?? options[0]
+  input.addEventListener('change', redraw)
+  control(label, input)
+  return {
+    get value() {
+      return input.value as T
+    },
+    set value(v: T) {
+      input.value = v
+      redraw()
+    },
+  }
+}
+
+/** Run `fn` now and again whenever a control changes or the frame is resized; a node it returns is shown. */
+function draw(fn: () => Node | void) {
+  const at = slot()
+  const run = () => {
+    try {
+      drawing++
+      const node = fn()
+      if (node instanceof Node) at.replaceChildren(node)
+    } catch (error) {
+      fail(error)
+    } finally {
+      drawing--
+    }
+  }
+  draws.push(run)
+  run()
+}
+
+/** A line of text with $maths$, e.g. a live readout; `.set(text)` changes it. */
+function note(text = '') {
+  const div = document.createElement('div')
+  div.className = 'leq-note'
+  div.innerHTML = texHtml(text)
+  output.append(div)
+  return {
+    element: div,
+    set(next: string) {
+      div.innerHTML = texHtml(next)
+    },
+  }
+}
+
+let lastWidth = 0
+addEventListener('resize', () => {
+  if (Math.abs(innerWidth - lastWidth) > 4) {
+    lastWidth = innerWidth
+    redraw()
+  }
+})
+lastWidth = innerWidth
+
+// ---- 2D charts (Observable Plot) ------------------------------------------------------------
+
+// Marks the model leaves uncoloured get the first series colour rather than plain black.
+const STROKED = ['line', 'lineX', 'lineY', 'link', 'arrow', 'vector', 'vectorX', 'vectorY', 'ruleX', 'ruleY', 'tickX', 'tickY']
+const FILLED = ['areaY', 'areaX', 'area', 'barY', 'barX', 'rectY', 'rectX', 'rect', 'cell', 'dot', 'dotX', 'dotY']
+const Plot: Record<string, unknown> = { ...RawPlot }
+for (const name of [...STROKED, ...FILLED]) {
+  const mark = (RawPlot as unknown as Record<string, (...a: unknown[]) => unknown>)[name]
+  if (typeof mark !== 'function') continue
+  Plot[name] = (data: unknown, options: Record<string, unknown> = {}) => {
+    const coloured = 'stroke' in options || 'fill' in options || 'z' in options
+    const rule = name.startsWith('rule') || name.startsWith('tick')
+    const defaults: Record<string, unknown> = {}
+    if (!coloured && !rule) {
+      if (STROKED.includes(name)) defaults.stroke = colors[0]
+      else if (name.startsWith('area')) defaults.fill = colors[0], (defaults.fillOpacity = 0.25)
+      else defaults.fill = colors[0]
+    }
+    if (rule && !('stroke' in options)) defaults.stroke = theme.muted
+    if (STROKED.includes(name) && !rule) defaults.strokeWidth = 2
+    if (name.startsWith('bar')) defaults.inset = 1
+    return mark(data, { ...defaults, ...options })
+  }
+}
+
+/** Plot.plot with the app's look: its font and colours, the chart as wide as the frame. */
+function plot(options: Record<string, unknown> = {}) {
+  const color = (options.color ?? {}) as Record<string, unknown>
+  const scheme = 'scheme' in color || 'range' in color || color.type === 'linear' || color.type === 'diverging'
+  const chart = RawPlot.plot({
+    width: Math.max(240, document.body.clientWidth),
+    height: 300,
+    marginLeft: 48,
+    grid: true,
+    ...options,
+    color: scheme ? color : { range: colors, ...color },
+    style: { background: 'transparent', color: theme.text, fontFamily: theme.font, fontSize: '12px', overflow: 'visible', ...((options.style as object) ?? {}) },
+  })
+  if (!drawing) slot().append(chart)
+  return chart
+}
+
+// ---- 3D scenes (three.js) -----------------------------------------------------------------
+
+type Vec = [number, number, number] | number[]
+const vec = (p: Vec) => new THREE.Vector3(p[0] ?? 0, p[1] ?? 0, p[2] ?? 0)
+const tint = (c?: string | number) => new THREE.Color(typeof c === 'number' ? colors[c % colors.length] : (c ?? colors[0]))
+
+function scene3d({ height, camera: eye = [4.4, 1.6, 1.5], target = [0, 0, 0] }: { height?: number; camera?: Vec; target?: Vec } = {}) {
+  const box = document.createElement('div')
+  box.className = 'leq-scene'
+  slot().append(box)
+  const width = () => Math.max(240, document.body.clientWidth)
+  const tall = () => height ?? Math.min(420, Math.round(width() * 0.72))
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+  renderer.setPixelRatio(devicePixelRatio)
+  const labels = new CSS2DRenderer()
+  labels.domElement.style.position = 'absolute'
+  labels.domElement.style.inset = '0'
+  labels.domElement.style.pointerEvents = 'none'
+  box.append(renderer.domElement, labels.domElement)
+
+  const scene = new THREE.Scene()
+  const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 1000)
+  camera.up.set(0, 0, 1) // z points up, as in physics and maths
+  camera.position.copy(vec(eye))
+  scene.add(new THREE.HemisphereLight(0xffffff, theme.dark ? 0x222222 : 0x888888, 2.2))
+  const sun = new THREE.DirectionalLight(0xffffff, 1.2)
+  sun.position.set(3, 2, 4)
+  scene.add(sun)
+
+  const orbit = new OrbitControls(camera, renderer.domElement)
+  orbit.target.copy(vec(target))
+  orbit.enableZoom = false // the wheel scrolls the chat
+  orbit.enablePan = false
+  orbit.addEventListener('change', () => render())
+
+  let queued = false
+  function render() {
+    if (queued) return
+    queued = true
+    requestAnimationFrame(() => {
+      queued = false
+      renderer.render(scene, camera)
+      labels.render(scene, camera)
+    })
+  }
+  function size() {
+    const w = width()
+    const h = tall()
+    renderer.setSize(w, h)
+    labels.setSize(w, h)
+    box.style.height = `${h}px`
+    camera.aspect = w / h
+    camera.updateProjectionMatrix()
+    render()
+  }
+  size()
+  orbit.update()
+  addEventListener('resize', size)
+
+  const line = (points: Vec[], color: string | number | undefined, opacity = 1) => {
+    const geometry = new THREE.BufferGeometry().setFromPoints(points.map(vec))
+    const material = new THREE.LineBasicMaterial({ color: tint(color), transparent: opacity < 1, opacity })
+    return new THREE.Line(geometry, material)
+  }
+  const circle = (radius: number, plane: 'xy' | 'xz' | 'yz', n = 96) =>
+    Array.from({ length: n + 1 }, (_, i) => {
+      const t = (i / n) * Math.PI * 2
+      const [a, b] = [radius * Math.cos(t), radius * Math.sin(t)]
+      return plane === 'xy' ? [a, b, 0] : plane === 'xz' ? [a, 0, b] : [0, a, b]
+    })
+
+  function labelObject(text: string, at: Vec) {
+    const div = document.createElement('div')
+    div.className = 'leq-label'
+    div.innerHTML = texHtml(text)
+    const object = new CSS2DObject(div)
+    object.position.copy(vec(at))
+    return object
+  }
+
+  const s = {
+    scene,
+    camera,
+    THREE,
+    render,
+    /** Add any three.js object. */
+    add(object: THREE.Object3D) {
+      scene.add(object)
+      render()
+      return object
+    },
+    /** A see-through sphere with its equator and two meridians drawn. */
+    sphere({ radius = 1, center = [0, 0, 0], color, opacity = 0.1, grid = true }: { radius?: number; center?: Vec; color?: string | number; opacity?: number; grid?: boolean } = {}) {
+      const group = new THREE.Group()
+      const ball = new THREE.Mesh(
+        new THREE.SphereGeometry(radius, 64, 48),
+        new THREE.MeshLambertMaterial({ color: color === undefined ? theme.muted : tint(color), transparent: true, opacity, depthWrite: false }),
+      )
+      group.add(ball)
+      if (grid) for (const plane of ['xy', 'xz', 'yz'] as const) group.add(line(circle(radius, plane), theme.muted, 0.55))
+      group.position.copy(vec(center))
+      scene.add(group)
+      render()
+      return { object: group, remove: () => (scene.remove(group), render()) }
+    },
+    /** Axes through the origin, labelled at their ends (labels may use $maths$). */
+    axes({ length = 1.3, labels: names = ['$x$', '$y$', '$z$'] }: { length?: number; labels?: string[] } = {}) {
+      const group = new THREE.Group()
+      const ends: Vec[] = [[length, 0, 0], [0, length, 0], [0, 0, length]]
+      ends.forEach((end, i) => {
+        group.add(line([end.map((v) => -v), end], theme.muted, 0.8))
+        if (names[i]) group.add(labelObject(names[i], end.map((v) => v * 1.1)))
+      })
+      scene.add(group)
+      render()
+      return { object: group }
+    },
+    /** An arrow from `from` (the origin by default) to `to`; `.set(to, from?)` moves it. */
+    arrow(to: Vec, { from = [0, 0, 0], color, width = 0.02, label }: { from?: Vec; color?: string | number; width?: number; label?: string } = {}) {
+      const material = new THREE.MeshLambertMaterial({ color: tint(color) })
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(width, width, 1, 16), material)
+      const head = new THREE.Mesh(new THREE.ConeGeometry(width * 3, 1, 24), material)
+      const group = new THREE.Group()
+      group.add(shaft, head)
+      const tag = label ? labelObject(label, to) : undefined
+      if (tag) scene.add(tag)
+      scene.add(group)
+      const set = (end: Vec, start: Vec = from) => {
+        from = start
+        const a = vec(start)
+        const b = vec(end)
+        const along = b.clone().sub(a)
+        const length = along.length()
+        const headLength = Math.min(width * 7, length * 0.4)
+        group.visible = length > 1e-6
+        if (!group.visible) return render()
+        group.position.copy(a)
+        group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), along.clone().normalize())
+        shaft.scale.set(1, length - headLength, 1)
+        shaft.position.set(0, (length - headLength) / 2, 0)
+        head.scale.set(1, headLength, 1)
+        head.position.set(0, length - headLength / 2, 0)
+        if (tag) tag.position.copy(b.clone().add(along.normalize().multiplyScalar(0.12)))
+        render()
+      }
+      set(to)
+      return { object: group, set }
+    },
+    /** A dot at `at`; `.set(at)` moves it. */
+    point(at: Vec, { color, size = 0.04 }: { color?: string | number; size?: number } = {}) {
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(size, 20, 16), new THREE.MeshLambertMaterial({ color: tint(color) }))
+      dot.position.copy(vec(at))
+      scene.add(dot)
+      render()
+      return { object: dot, set: (p: Vec) => (dot.position.copy(vec(p)), render()) }
+    },
+    /** A curve through `points`; `.set(points)` redraws it. */
+    line(points: Vec[], { color, opacity = 1 }: { color?: string | number; opacity?: number } = {}) {
+      let object = line(points, color, opacity)
+      scene.add(object)
+      render()
+      return {
+        get object() {
+          return object
+        },
+        set(next: Vec[]) {
+          scene.remove(object)
+          object.geometry.dispose()
+          object = line(next, color, opacity)
+          scene.add(object)
+          render()
+        },
+      }
+    },
+    /** Text with $maths$ at a point; `.set(at, text?)` moves or changes it. */
+    label(text: string, at: Vec) {
+      const object = labelObject(text, at)
+      scene.add(object)
+      render()
+      return {
+        object,
+        set(p: Vec, next?: string) {
+          object.position.copy(vec(p))
+          if (next !== undefined) object.element.innerHTML = texHtml(next)
+          render()
+        },
+      }
+    },
+    /** The surface z = f(x, y) over x and y ranges. */
+    surface(f: (x: number, y: number) => number, { x = [-1, 1], y = [-1, 1], n = 60, color, opacity = 0.85 }: { x?: number[]; y?: number[]; n?: number; color?: string | number; opacity?: number } = {}) {
+      const geometry = new THREE.PlaneGeometry(1, 1, n, n)
+      const position = geometry.attributes.position
+      for (let i = 0; i < position.count; i++) {
+        const u = position.getX(i) + 0.5
+        const v = position.getY(i) + 0.5
+        const px = x[0] + u * (x[1] - x[0])
+        const py = y[0] + v * (y[1] - y[0])
+        position.setXYZ(i, px, py, f(px, py))
+      }
+      geometry.computeVertexNormals()
+      const mesh = new THREE.Mesh(
+        geometry,
+        new THREE.MeshLambertMaterial({ color: tint(color), side: THREE.DoubleSide, transparent: opacity < 1, opacity }),
+      )
+      scene.add(mesh)
+      render()
+      return { object: mesh }
+    },
+  }
+  return s
+}
+
+// ---- Running the model's code -------------------------------------------------------------
+
+const leq = { colors, theme, plot, slider, toggle, select, draw, note, scene3d, tex: texHtml }
+
+/** Runs a visual's code (the frame calls this), then tells the chat whether it drew. */
+function run(code: (leq: unknown, Plot: unknown, THREE: unknown, data: unknown) => void) {
+  const data = JSON.parse(document.getElementById('leq-data')?.textContent || 'null')
+  try {
+    code(leq, Plot, THREE, data)
+  } catch (error) {
+    fail(error)
+  }
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      if (failed) return
+      if (!output.childNodes.length && !controlsRow.childNodes.length) fail(new Error('The code drew nothing: show something with leq.draw, leq.plot or leq.scene3d.'))
+      else tell({ kind: 'drawn' })
+    }),
+  )
+}
+
+Object.assign(globalThis, { leq: { ...leq, run }, Plot, THREE })

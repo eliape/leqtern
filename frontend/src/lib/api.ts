@@ -1,3 +1,4 @@
+import type { VisualSpec } from './visualFrame'
 /**
  * One question. Multiple choice (`kind` 'choice' or missing): `answer` is the index of the right
  * choice. Typed: the reader types an answer, compared with `model_answer`; no choices, `answer` -1.
@@ -93,6 +94,8 @@ export type AnswerEvent =
   | { type: 'quiz'; quiz: WrittenQuiz }
   | { type: 'code'; code?: string; output?: string }
   | { type: 'note'; edit: NoteEdit }
+  // A visual that failed to draw: the model makes it again, so it leaves the text.
+  | { type: 'drop_visual'; id: string }
 
 /**
  * An edit the model made to one of the reader's notes, as the chat shows it: the note (its
@@ -156,6 +159,7 @@ export async function* fetchAnswer(
         code?: unknown
         output?: unknown
         edit?: NoteEdit
+        id?: unknown
       }
       if (event.type === 'note' && event.edit && typeof event.edit.doc === 'string') yield { type: 'note', edit: event.edit }
       else if (event.type === 'quiz' && event.quiz && Array.isArray(event.quiz.questions)) yield { type: 'quiz', quiz: event.quiz }
@@ -164,6 +168,7 @@ export async function* fetchAnswer(
         yield { type: 'hints', hints: event.hints.filter((h): h is string => typeof h === 'string'), solution: true }
       else if (event.type === 'hints' && Array.isArray(event.hints))
         yield { type: 'hints', hints: event.hints.filter((h): h is string => typeof h === 'string') }
+      else if (event.type === 'drop_visual' && typeof event.id === 'string') yield { type: 'drop_visual', id: event.id }
       else if (event.type === 'code')
         yield {
           type: 'code',
@@ -394,4 +399,23 @@ export async function undoNoteEdit(id: string, revision: number, fetchFn: typeof
   const res = await fetchFn(`/api/notes/${encodeURIComponent(id)}/undo?revision=${revision}`, { method: 'POST' })
   if (!res.ok) throw await backendError(res)
   return (await res.json()) as NoteText
+}
+
+/** A visual the model made, to show in its sealed frame. */
+export async function fetchVisual(id: string, fetchFn: typeof fetch = fetch): Promise<VisualSpec> {
+  const res = await fetchFn(`/api/visuals/${id}`)
+  if (!res.ok) throw await backendError(res)
+  return (await res.json()) as VisualSpec
+}
+
+/**
+ * Tell the backend whether a visual drew, while its answer is still being written: one that
+ * failed goes back to the model to be fixed.
+ */
+export async function reportVisual(id: string, error: string | null, fetchFn: typeof fetch = fetch): Promise<void> {
+  await fetchFn(`/api/visuals/${id}/report`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ error }),
+  }).catch(() => undefined)
 }

@@ -41,6 +41,7 @@ from .saved import SaveConflict, SavedWorkspace
 from .title import title_chat
 from .tools import Toolbox, topic_docs
 from .usage import UsageLog
+from .visuals import Visuals
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +107,7 @@ class Services:
         self.registers = Registers(settings.data_dir / "registers")
         self.decks = Decks(settings.data_dir / "decks")
         self.images = settings.data_dir / "images"
+        self.visuals = Visuals(settings.data_dir / "visuals")
         self.notes = Notes(settings.data_dir / "notes")
         self.embedder = SentenceEmbedder(settings.embedding_model, settings.embeddings)
         self.indexer = Indexer(self.library, self.usage, lambda: make_client(get_settings()))
@@ -202,6 +204,26 @@ def image(image_id: str, services: ServicesDep) -> FileResponse:
         raise HTTPException(status_code=404, detail="No such image.")
     media = next(k for k, v in IMAGE_TYPES.items() if v == f".{suffix}")
     return FileResponse(path, media_type=media)
+
+
+@app.get("/api/visuals/{visual_id}")
+def visual(visual_id: str, services: ServicesDep) -> dict[str, Any]:
+    """A chart or demo the model made: its title, code and data, for the chat's frame."""
+    found = services.visuals.load(visual_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="No such visual.")
+    return found
+
+
+class VisualReport(BaseModel):
+    error: str | None = Field(default=None, max_length=1000)
+
+
+@app.post("/api/visuals/{visual_id}/report")
+def report_visual(visual_id: str, report: VisualReport, services: ServicesDep) -> dict[str, bool]:
+    """The chat drew a new visual, or it failed with `error`."""
+    services.visuals.report(visual_id, report.error)
+    return {"ok": True}
 
 
 class NoteText(BaseModel):
@@ -399,6 +421,7 @@ async def events(client: LLM, request: AskRequest, services: Services) -> AsyncI
             notes=notes,
             earlier_work=earlier_work,
             images=services.images,
+            visuals=services.visuals,
         ):
             yield json.dumps(event) + "\n"
     except Exception as error:

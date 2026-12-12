@@ -5,6 +5,7 @@ each run as a quiet step the reader can open to see the code and what it printed
 saved to $OUTPUT_DIR appear in the answer where the model made them.
 """
 
+import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,8 @@ CODE_RESULTS = {
 MAX_OUTPUT = 4000
 # The most plots one answer shows.
 MAX_PLOTS = 6
+# The largest JSON file a run may save for a visual to show.
+MAX_DATA = 2_000_000
 
 
 def code_of(block: Any) -> str:
@@ -64,16 +67,26 @@ def result_of(block: Any) -> tuple[str, list[str]]:
     return cut(output), files
 
 
-async def fetch_plots(client: Any, file_ids: list[str], folder: Path) -> list[str]:
+async def fetch_plots(
+    client: Any, file_ids: list[str], folder: Path | None, outputs: dict[str, Any] | None = None
+) -> list[str]:
     """
     Keep the images among the files a run saved, as ids for /api/images, and delete every file
-    from the Files API so they don't pile up there. Other files are not shown.
+    from the Files API so they don't pile up there. JSON files go in `outputs` by name, for
+    visuals to show; other files are not shown.
     """
     kept: list[str] = []
     for file_id in file_ids:
         try:
             meta = await client.files.retrieve_metadata(file_id)
-            if meta.mime_type in IMAGE_TYPES and len(kept) < MAX_PLOTS:
+            name = Path(getattr(meta, "filename", "") or "").name
+            if outputs is not None and name.endswith(".json") and (getattr(meta, "size_bytes", 0) or 0) <= MAX_DATA:
+                data = await (await client.files.download(file_id)).read()
+                try:
+                    outputs[name] = json.loads(data)
+                except ValueError:
+                    logger.warning("A code run saved %s, which is not JSON", name)
+            elif folder and meta.mime_type in IMAGE_TYPES and len(kept) < MAX_PLOTS:
                 data = await (await client.files.download(file_id)).read()
                 kept.append(keep_image(folder, data, meta.mime_type))
         except Exception:

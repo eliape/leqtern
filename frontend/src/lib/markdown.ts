@@ -53,6 +53,27 @@ const LONG_INLINE = 24
  */
 export const PLOT_SRC = /^\/api\/images\/[0-9a-f]{32}\.(png|jpg)$/
 
+/** Where an answer shows a visual the model made (see Visual.svelte): its own paragraph in the text. */
+export const VISUAL_MARK = /\n*!\[Visual\]\(\/api\/visuals\/([0-9a-f]{32})\)\n*/g
+
+/** An answer's text cut into Markdown pieces and the visuals between them. */
+export function splitVisuals(text: string): ({ text: string } | { visual: string })[] {
+  const parts: ({ text: string } | { visual: string })[] = []
+  let last = 0
+  for (const match of text.matchAll(VISUAL_MARK)) {
+    if (match.index > last) parts.push({ text: text.slice(last, match.index) })
+    parts.push({ visual: match[1] })
+    last = match.index + match[0].length
+  }
+  if (last < text.length || !parts.length) parts.push({ text: text.slice(last) })
+  return parts
+}
+
+/** An answer's text without one of its visuals. */
+export function dropVisual(text: string, id: string): string {
+  return text.replace(VISUAL_MARK, (mark, found: string) => (found === id ? '\n\n' : mark))
+}
+
 // Links open in a new tab: following one in place would leave the app and lose the open PDFs.
 // Nothing in an answer may load from elsewhere: text in a PDF could get the model to write an
 // image or style whose address carries what it was shown (the reader's notes, the question).

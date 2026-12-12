@@ -175,9 +175,10 @@ class ApiLLM:
         thinking: dict[str, Any],
         on_round: Callable[[Round], None] | None = None,
         plots: Path | None = None,
+        outputs: dict[str, Any] | None = None,
     ) -> AsyncIterator[Event]:
         events = self._converse(
-            model, system, messages, effort, tools, max_rounds, thinking, on_round, plots
+            model, system, messages, effort, tools, max_rounds, thinking, on_round, plots, outputs
         )
         with api_errors():
             async with aclosing(events):
@@ -195,6 +196,7 @@ class ApiLLM:
         thinking: dict[str, Any],
         on_round: Callable[[Round], None] | None,
         plots: Path | None,
+        outputs: dict[str, Any] | None = None,
     ) -> AsyncIterator[Event]:
         client = self.client
         by_name = {t.name: t for t in tools}
@@ -260,8 +262,8 @@ class ApiLLM:
                             output, files = result_of(block)
                             if output:
                                 yield {"type": "code", "output": output}
-                            if files and plots:
-                                for image_id in await fetch_plots(client, files, plots):
+                            if files and (plots or outputs is not None):
+                                for image_id in await fetch_plots(client, files, plots, outputs):
                                     in_run = False
                                     yield {"type": "text", "text": plot_markdown(image_id)}
                         elif kind == "tool_use" and name in by_name:

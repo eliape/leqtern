@@ -117,10 +117,12 @@ class LLM(Protocol):
         thinking: dict[str, Any],
         on_round: Callable[[Round], None] | None = None,
         plots: Path | None = None,
+        outputs: dict[str, Any] | None = None,
     ) -> AsyncIterator[Event]:
         """
         Stream an answer as events, running the tools the model calls for up to `max_rounds`
         calls (the last may not call any). Code it runs comes as a "Running code" step and
-        {"type": "code"} events; plots are kept in `plots` and put in the text.
+        {"type": "code"} events; plots are kept in `plots` and put in the text, and JSON files
+        it saves go in `outputs` by name.
         """
         ...

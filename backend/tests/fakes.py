@@ -101,12 +101,15 @@ def code_result(id: str, stdout: str = "", stderr: str = "", code: int = 0, file
 class FakeFiles:
     """The Files API, holding what code runs saved: file id -> (mime type, bytes)."""
 
-    def __init__(self, files: dict[str, tuple[str, bytes]]) -> None:
+    def __init__(self, files: dict[str, tuple]) -> None:
         self.files = dict(files)
         self.deleted: list[str] = []
 
     async def retrieve_metadata(self, file_id: str):
-        return SimpleNamespace(id=file_id, mime_type=self.files[file_id][0])
+        kind, data, *name = self.files[file_id]
+        return SimpleNamespace(
+            id=file_id, mime_type=kind, filename=name[0] if name else "", size_bytes=len(data)
+        )
 
     async def download(self, file_id: str):
         data = self.files[file_id][1]
