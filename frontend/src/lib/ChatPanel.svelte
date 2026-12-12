@@ -4,7 +4,7 @@
   import { clampWidth, DEFAULT_WIDTH, MIN_WIDTH, readWidth, WIDTH_KEY } from './chatWidth'
   import { contextLabel, type PageContext, type Pick } from './context'
   import Dropdown from './Dropdown.svelte'
-  import { BOOK_ICON, type CitableDocs, type Cite, citeLabel, renderMarkdown, renderMaths, selectedMarkdown } from './markdown'
+  import { BOOK_ICON, type CitableDocs, type Cite, citeLabel, renderMarkdown, renderMaths, selectedMarkdown, splitVisuals } from './markdown'
   import { fetchIndexSections, type IndexSection } from './api'
   import { CardHover } from './cardHover.svelte'
   import CitationCard from './CitationCard.svelte'
@@ -19,6 +19,7 @@
   import { streamFade } from './streamFade'
   import { fullImage, imageFiles, MAX_PASTED, readPastedImage } from './pasted'
   import ImagePreview from './ImagePreview.svelte'
+  import Visual from './Visual.svelte'
   import { newId } from './saving'
   import { CODE_STEP, ongoing, sourceStep, stepLabel } from './steps'
   import { type Chat, type ChatMessage, chatOf, chatTitle, type Topic, type Workspace } from './workspace.svelte'
@@ -580,10 +581,17 @@
               {#if message.text || !message.quiz}
                 <!-- Answers are Markdown with LaTeX maths; renderMarkdown sanitizes the HTML. -->
                 <!-- New words fade in as they stream. -->
-                <div
-                  class="text markdown"
-                  use:streamFade={{ html: renderMarkdown(message.text, citable(index)), live: message.status === 'streaming' }}
-                ></div>
+                <!-- Visuals the model made sit between pieces of text, each in its sealed frame. -->
+                {#each splitVisuals(message.text) as part, p (p)}
+                  {#if 'visual' in part}
+                    <Visual id={part.visual} live={message.status === 'streaming'} />
+                  {:else}
+                    <div
+                      class="text markdown"
+                      use:streamFade={{ html: renderMarkdown(part.text, citable(index)), live: message.status === 'streaming' }}
+                    ></div>
+                  {/if}
+                {/each}
               {/if}
             {:else if message.text}
               <!-- What the reader typed stays plain text, with only its maths typeset. -->

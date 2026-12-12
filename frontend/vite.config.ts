@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { svelteTesting } from '@testing-library/svelte/vite'
-import type { Plugin } from 'vite'
+import { build, type Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 
 // PDF.js fetches these at runtime by directory URL: wasm image decoders
@@ -36,9 +36,71 @@ function pdfjsAssets(): Plugin {
   }
 }
 
+// The chat bot's visuals run in sealed frames that can't load modules from the app, so their
+// library (src/visual/runtime.ts) is bundled into one plain script, served with KaTeX's styles
+// and fonts under /visual/.
+const visualDir = join(import.meta.dirname, 'src/visual')
+const katexDist = join(dirname(createRequire(import.meta.url).resolve('katex/package.json')), 'dist')
+
+async function bundleRuntime(): Promise<string> {
+  const result = await build({
+    configFile: false,
+    logLevel: 'silent',
+    build: {
+      write: false,
+      minify: true,
+      lib: { entry: join(visualDir, 'runtime.ts'), formats: ['iife'], name: 'leqRuntime', fileName: () => 'runtime.js' },
+    },
+  })
+  const outputs = (Array.isArray(result) ? result : [result]).flatMap((r) => ('output' in r ? r.output : []))
+  const chunk = outputs.find((o) => o.type === 'chunk')
+  if (!chunk || chunk.type !== 'chunk') throw new Error('The visual runtime did not build.')
+  return chunk.code
+}
+
+function katexFiles(): string[] {
+  return ['katex.min.css', ...readdirSync(join(katexDist, 'fonts')).filter((f) => f.endsWith('.woff2')).map((f) => `fonts/${f}`)]
+}
+
+function visualAssets(): Plugin {
+  let built: { at: number; code: Promise<string> } | undefined
+  const changed = () => Math.max(...readdirSync(visualDir).map((f) => statSync(join(visualDir, f)).mtimeMs))
+  return {
+    name: 'visual-assets',
+    configureServer(server) {
+      server.middlewares.use('/visual', (req, res, next) => {
+        const path = (req.url ?? '').split('?')[0].replace(/^\//, '')
+        res.setHeader('Access-Control-Allow-Origin', '*')
+        if (path === 'runtime.js') {
+          const at = changed()
+          if (!built || built.at !== at) built = { at, code: bundleRuntime() }
+          built.code.then(
+            (code) => {
+              res.setHeader('Content-Type', 'text/javascript')
+              res.end(code)
+            },
+            (error) => next(error),
+          )
+          return
+        }
+        if (!path.startsWith('katex/') || !katexFiles().includes(path.slice(6))) return next()
+        const file = join(katexDist, path.slice(6))
+        res.setHeader('Content-Type', file.endsWith('.css') ? 'text/css' : 'font/woff2')
+        createReadStream(file).pipe(res)
+      })
+    },
+    async generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'visual/runtime.js', source: await bundleRuntime() })
+      for (const file of katexFiles()) {
+        this.emitFile({ type: 'asset', fileName: `visual/katex/${file}`, source: readFileSync(join(katexDist, file)) })
+      }
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [svelte(), svelteTesting(), pdfjsAssets()],
+  plugins: [svelte(), svelteTesting(), pdfjsAssets(), visualAssets()],
   server: {
     // Forward API calls to the local Python backend (see ../backend).
     proxy: {

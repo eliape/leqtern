@@ -435,13 +435,14 @@ class SubscriptionLLM:
         thinking: dict[str, Any],
         on_round: Callable[[Round], None] | None = None,
         plots: Path | None = None,
+        outputs: dict[str, Any] | None = None,
     ) -> AsyncIterator[Event]:
         system = [
             *system,
             {
                 "type": "text",
                 "text": "In this session you have no code execution tool: work maths out "
-                "by hand and draw no plots.",
+                "by hand, and draw plots only with show_visual, writing its data out.",
             },
         ]
         session = Session(

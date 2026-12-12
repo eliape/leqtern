@@ -11,6 +11,7 @@ const PAST: Record<string, string> = {
   'Writing a quiz': 'Wrote a quiz',
   'Checking for duplicates': 'Checked for duplicates',
   [CODE_STEP]: 'Ran code',
+  'Drawing a visual': 'Drew a visual',
 }
 
 /**
