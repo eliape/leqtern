@@ -76,20 +76,26 @@ const style = document.createElement('style')
 style.textContent = `
   :root { color-scheme: ${theme.dark ? 'dark' : 'light'}; --plot-background: ${theme.surface}; }
   html, body { margin: 0; background: ${theme.surface}; color: ${theme.text}; font: 14px/1.45 ${theme.font}; }
-  body { padding: 2px 0 4px; overflow: hidden; }
-  #leq-controls { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 0 0; }
+  body { padding: 0; overflow: hidden; }
+  .katex { font-size: 1.08em; }
+  #leq-controls { display: grid; grid-template-columns: repeat(3, auto); justify-content: center; align-items: center; gap: 8px 10px; margin: 12px 0 2px; }
   #leq-controls:empty { display: none; }
-  .leq-control { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-  .leq-control input[type=range] { width: 150px; accent-color: ${theme.accent}; }
+  .leq-control { display: contents; font-size: 13px; line-height: 1.2; }
+  .leq-control > * { font-size: 13px; }
+  .leq-name { justify-self: end; }
+  .leq-control > :last-child:nth-child(2) { grid-column: span 2; justify-self: start; }
+  .leq-control > :only-child { grid-column: 1 / -1; justify-self: center; }
+  .leq-control input[type=range] { width: 140px; margin: 0; accent-color: ${theme.accent}; }
   .leq-control input[type=checkbox] { accent-color: ${theme.accent}; }
   .leq-control select { font: inherit; color: inherit; background: ${theme.surface}; border: 1px solid ${theme.border}; border-radius: 6px; padding: 1px 4px; }
-  .leq-value { min-width: 3.5em; color: ${theme.muted}; font-variant-numeric: tabular-nums; }
-  .leq-slot + .leq-slot { margin-top: 10px; }
-  .leq-note { margin: 4px 0; }
+  .leq-value { min-width: 2.8em; color: ${theme.muted}; font-variant-numeric: tabular-nums; }
+  .leq-slot { display: flex; justify-content: center; }
+  .leq-slot + .leq-slot { margin-top: 12px; }
+  .leq-note { margin: 8px 0 0; text-align: center; }
   .leq-scene { position: relative; border-radius: 8px; cursor: grab; touch-action: none; }
   .leq-scene:active { cursor: grabbing; }
   .leq-label { color: ${theme.text}; font-size: 13px; pointer-events: none; white-space: nowrap; }
-  .leq-error { color: ${theme.muted}; font-size: 13px; padding: 8px 0; }
+  .leq-error { color: ${theme.muted}; font-size: 13px; padding: 4px 0; }
   svg { overflow: visible; }
   figure { margin: 0; }
   [aria-label="tip"] { fill: ${theme.surface}; stroke: ${theme.border}; }
@@ -129,6 +135,7 @@ function control(label: string | undefined, input: HTMLElement, readout?: HTMLEl
   wrap.className = 'leq-control'
   if (label) {
     const name = document.createElement('span')
+    name.className = 'leq-name'
     name.innerHTML = texHtml(label)
     wrap.append(name)
   }
@@ -273,6 +280,8 @@ function plot(options: Record<string, unknown> = {}) {
     width: Math.max(240, document.body.clientWidth),
     height: 300,
     marginLeft: 48,
+    marginRight: 24,
+    marginBottom: 40,
     grid: true,
     ...options,
     color: scheme ? color : { range: colors, ...color },
@@ -293,7 +302,7 @@ function scene3d({ height, camera: eye = [4.4, 1.6, 1.5], target = [0, 0, 0] }: 
   box.className = 'leq-scene'
   slot().append(box)
   const width = () => Math.max(240, document.body.clientWidth)
-  const tall = () => height ?? Math.min(420, Math.round(width() * 0.72))
+  const tall = () => height ?? Math.min(360, Math.round(width() * 0.66))
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
   renderer.setPixelRatio(devicePixelRatio)
