@@ -80,7 +80,8 @@ async def fetch_plots(
         try:
             meta = await client.files.retrieve_metadata(file_id)
             name = Path(getattr(meta, "filename", "") or "").name
-            if outputs is not None and name.endswith(".json") and (getattr(meta, "size_bytes", 0) or 0) <= MAX_DATA:
+            size = getattr(meta, "size_bytes", 0) or 0
+            if outputs is not None and name.endswith(".json") and size <= MAX_DATA:
                 data = await (await client.files.download(file_id)).read()
                 try:
                     outputs[name] = json.loads(data)
