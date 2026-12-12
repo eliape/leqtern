@@ -142,11 +142,17 @@
     return message.status === 'streaming' && last !== undefined && ongoing(last)
   }
 
-  /** The chip's name, with the PDF's name when the topic has several. */
+  /** The chip's name, with the PDF's name when the topic has several; a note's title is the note's name. */
   function chipName(context: PageContext) {
     const several = (topic?.docIds.length ?? 0) > 1
     const name = workspace.docName(context.docId) || context.docName
+    if (context.title) return name
     return several ? `${contextLabel(context)} · ${name}` : contextLabel(context)
+  }
+
+  /** A chip's name with its maths typeset. */
+  function chipHtml(context: PageContext) {
+    return renderMaths(chipName(context), { inline: true })
   }
 
   /**
@@ -157,7 +163,8 @@
   function placeholder(t: Topic, c: Chat) {
     if (c.mode === 'socratic' && t.context) return 'What should it focus on? (optional)'
     if (c.mode === 'socratic' && c.messages.at(-1)?.mode === 'socratic') return 'Answer, or ask for a hint…'
-    return t.context ? `Ask about ${contextLabel(t.context)}…` : 'Ask a question…'
+    if (!t.context) return 'Ask a question…'
+    return `Ask about ${t.context.title ? chipName(t.context) : contextLabel(t.context)}…`
   }
 
   /** Whether a message of the reader's starts a Socratic session (rather than answering in one). */
@@ -510,7 +517,7 @@
                 onclick={() => onreveal?.(message.context!)}
               >
                 {#if message.context.thumbnail}<img src={message.context.thumbnail} alt="" />{/if}
-                <span>{chipName(message.context)}</span>
+                <span class="inline-maths">{@html chipHtml(message.context)}</span>
               </button>
             {/if}
             {#if message.role === 'assistant' && message.thinking}
@@ -532,7 +539,9 @@
                   {#if source}
                     {@const id = topic.docIds.find((d) => workspace.docs[d]?.name === source.doc)}
                     <li>
-                      {source.verb} {id ? workspace.docName(id) : source.doc}{#if source.cites?.length}<button
+                      {source.verb} <span class="inline-maths">{@html renderMaths(id ? workspace.docName(id) : source.doc, { inline: true })}</span
+                      >{#if source.cites?.[0]?.heading}, § <span class="inline-maths">{@html renderMaths(source.cites[0].heading, { inline: true })}</span
+                        >{source.more ?? ''}{/if}{#if source.cites?.length}<button
                           type="button"
                           class="citation cite-icon"
                           data-doc={source.doc}
@@ -555,7 +564,7 @@
                       </details>
                     </li>
                   {:else}
-                    <li><span class:thinking={running && ongoing(step)}>{stepLabel(step, running)}</span></li>
+                    <li><span class="inline-maths" class:thinking={running && ongoing(step)}>{@html renderMaths(stepLabel(step, running), { inline: true })}</span></li>
                   {/if}
                 {/each}
               </ul>
@@ -714,7 +723,7 @@
           <div class="attached" aria-label="Attached to your question">
             <button type="button" class="chip" onclick={() => onreveal?.(context)}>
               {#if context.thumbnail}<img src={context.thumbnail} alt="" />{/if}
-              <span>{chipName(context)}</span>
+              <span class="inline-maths">{@html chipHtml(context)}</span>
               {#if context.selection}<span class="quote">“{context.selection}”</span>{/if}
             </button>
             <button
@@ -1504,7 +1513,7 @@
     border-radius: 0.25rem;
     border: 1px solid var(--border);
   }
-  .chip span {
+  .chip > span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

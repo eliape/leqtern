@@ -24,6 +24,7 @@ from .notes import (
     join_sections,
     section_title,
     sections,
+    title_section,
 )
 
 MAX_PAGES_PER_READ = 8
@@ -253,9 +254,7 @@ class Toolbox:
             if name == "get_outline":
                 return f"Looked at the outline of {self.doc(raw['doc']).info.name}"
             if name == "read_pages" and self.doc(raw["doc"]).note:
-                doc = self.doc(raw["doc"]).info
-                titles = [doc.label(n) for n in sorted(set(raw["pages"]))]
-                return f"Read {doc.name} › " + ", ".join(t for t in titles if t)
+                return read_note_step(self.doc(raw["doc"]).info, raw["pages"])
             if name == "read_pages":
                 doc = self.doc(raw["doc"]).info
                 pages = sorted(set(raw["pages"]))
@@ -437,7 +436,8 @@ class Toolbox:
             if not 1 <= n <= len(parts):
                 raise ToolError(f"{d.info.name} has sections 1–{len(parts)}; not {n}.")
             current = sections(note.text)[n - 1]
-            before, after, where = parts[n - 1], args.text.strip("\n"), section_title(current)
+            where = "" if title_section(parts) == n else section_title(current)
+            before, after = parts[n - 1], args.text.strip("\n")
             parts[n - 1] = after
         text = join_sections(parts)
         check_size(text)
@@ -467,8 +467,22 @@ def writing_step(toolbox: "Toolbox", raw: dict[str, Any]) -> str:
         return f"Adding to {d.info.name}"
     number = raw.get("section")
     if isinstance(number, int) and 1 <= number <= d.info.page_count:
+        if number == title_section([p.text for p in d.info.pages]):
+            return f"Editing {d.info.name}"
         return f"Editing {d.info.name} › {d.info.pages[number - 1].label}"
     return f"Editing {d.info.name}"
+
+
+def read_note_step(doc: DocInfo, numbers: list[int]) -> str:
+    """'Read <note>, § <first heading> and N more sections', leaving out a title heading."""
+    wanted = sorted({n for n in numbers if 1 <= n <= doc.page_count})
+    title = title_section([p.text for p in doc.pages])
+    named = [n for n in wanted if n != title]
+    if not named:
+        return f"Read {doc.name}"
+    more = len(named) - 1
+    tail = f" and {more} more section{'s' if more > 1 else ''}" if more else ""
+    return f"Read {doc.name}, § {doc.pages[named[0] - 1].label}{tail}"
 
 
 def check_size(text: str) -> None:

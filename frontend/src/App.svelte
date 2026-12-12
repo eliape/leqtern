@@ -4,6 +4,7 @@
   import { chatReserve } from './lib/chatWidth'
   import ChatPanel from './lib/ChatPanel.svelte'
   import ContextMenu, { type MenuItem } from './lib/ContextMenu.svelte'
+  import DocControls from './lib/DocControls.svelte'
   import DocPane from './lib/DocPane.svelte'
   import NoteView from './lib/NoteView.svelte'
   import { renderMaths } from './lib/markdown'
@@ -960,7 +961,9 @@
           {/each}
         </div>
         <AddSourceMenu {workspace} onupload={() => fileInput.click()} />
-        <div class="controls-slot" bind:this={controlsEl}></div>
+        <div class="controls-slot" bind:this={controlsEl}>
+          {#if doc?.note}<DocControls {tool} ontoolchange={setTool} />{/if}
+        </div>
         <!-- Fixed in the window's top right corner. The chat panel opens over that corner and
              shows its close button in the same spot, so this fades out while the chat is open. -->
         <button
@@ -996,6 +999,8 @@
               {workspace}
               docId={id}
               active={id === doc?.id}
+              {tool}
+              onpick={(p) => onPick(id, p)}
               oncontextpick={(pick, at) => (menu = { docId: id, pick, ...at })}
               onreadingspot={(spot) => {
                 reading[id] = spot

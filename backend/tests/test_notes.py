@@ -6,8 +6,16 @@ from leqtern import main
 from leqtern.ask import AskRequest, Context, Turn, build_messages, stream_answer
 from leqtern.index import Indexer
 from leqtern.library import Library
-from leqtern.notes import KEPT_VERSIONS, NoteConflict, Notes, is_note_id, sections
-from leqtern.tools import Toolbox, ToolError, overview, topic_docs
+from leqtern.notes import (
+    KEPT_VERSIONS,
+    NoteConflict,
+    Notes,
+    as_doc,
+    is_note_id,
+    sections,
+    title_section,
+)
+from leqtern.tools import Toolbox, ToolError, overview, read_note_step, topic_docs
 from leqtern.usage import UsageLog
 
 SHEET = """Intro line.
@@ -93,8 +101,22 @@ async def test_notes_are_outlined_read_and_searched_by_section(toolbox) -> None:
     found = await toolbox.run("search", {"query": "odd harmonics"})
     assert "§ Square wave" in found
     assert toolbox.describe("read_pages", {"doc": "D1", "pages": [2]}) == (
-        "Read Formula sheet › Fourier series"
+        "Read Formula sheet, § Fourier series"
     )
+
+    assert toolbox.describe("read_pages", {"doc": "D1", "pages": [2, 3, 4]}) == (
+        "Read Formula sheet, § Fourier series and 2 more sections"
+    )
+
+
+def test_a_title_heading_is_not_repeated_in_steps() -> None:
+    assert title_section(["# Plan\nIntro", "## Week 1"]) == 1
+    assert title_section(["Intro", "## Week 1"]) is None
+    assert title_section(["## Week 1"]) is None
+    doc = as_doc("n0", "Plan", "# Plan\nIntro\n## Week 1\nA")
+    assert read_note_step(doc, [1]) == "Read Plan"
+    assert read_note_step(doc, [1, 2]) == "Read Plan, § Week 1"
+    assert read_note_step(doc, [2]) == "Read Plan, § Week 1"
 
 
 def test_the_map_lists_notes_with_their_headings(toolbox) -> None:

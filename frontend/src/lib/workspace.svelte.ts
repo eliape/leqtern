@@ -964,7 +964,9 @@ export class Workspace {
           else if (event.type === 'text') answer.text += event.text
           else if (event.type === 'note') {
             // The edit's row takes the place of the step that said it was being written.
-            if (answer.steps?.length && noteStep(answer.steps[answer.steps.length - 1])) answer.steps = answer.steps.slice(0, -1)
+            // Edits arrive in the order they were written, so each takes the earliest such step.
+            const at = answer.steps?.findIndex(noteStep) ?? -1
+            if (at >= 0) answer.steps = answer.steps!.filter((_, k) => k !== at)
             answer.edits = [...(answer.edits ?? []), event.edit]
             this.noteEdited(topic, event.edit)
           }
