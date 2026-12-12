@@ -30,7 +30,7 @@ VISUAL_TOOL: dict[str, Any] = {
         "add tip: true for values on hover). Label axes, e.g. x: {label: 't (s)'}. Colour "
         "series with stroke or fill set to a field (a legend: color: {legend: true}).\n"
         "- leq.slider({label, min, max, step, value}), leq.toggle({label, value}), "
-        "leq.select({label, options, value}): controls above the visual; read .value.\n"
+        "leq.select({label, options, value}): controls below the visual; read .value.\n"
         "- leq.draw(fn): runs fn now and again whenever a control changes; return "
         "leq.plot(...) from it to redraw a chart, or move 3D objects in it.\n"
         "- leq.note(text): a line of text; .set(text) changes it (live readouts).\n"

@@ -77,7 +77,7 @@ style.textContent = `
   :root { color-scheme: ${theme.dark ? 'dark' : 'light'}; --plot-background: ${theme.surface}; }
   html, body { margin: 0; background: ${theme.surface}; color: ${theme.text}; font: 14px/1.45 ${theme.font}; }
   body { padding: 2px 0 4px; overflow: hidden; }
-  #leq-controls { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 8px; }
+  #leq-controls { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 0 0; }
   #leq-controls:empty { display: none; }
   .leq-control { display: flex; align-items: center; gap: 8px; font-size: 13px; }
   .leq-control input[type=range] { width: 150px; accent-color: ${theme.accent}; }
@@ -98,7 +98,7 @@ document.head.append(style)
 const controlsRow = document.createElement('div')
 controlsRow.id = 'leq-controls'
 const output = document.createElement('div')
-document.body.append(controlsRow, output)
+document.body.append(output, controlsRow)
 
 function slot(): HTMLElement {
   const div = document.createElement('div')
