@@ -3,9 +3,9 @@
 import time
 from typing import Any
 
-from anthropic import AsyncAnthropic
 from pydantic import BaseModel, Field
 
+from .llm import LLM
 from .usage import UsageLog, call_from_response
 
 # A few words from one question: a cheap, quick model is enough.
@@ -25,12 +25,10 @@ class Title(BaseModel):
     text: str = Field(description="The title")
 
 
-async def title_chat(
-    client: AsyncAnthropic, topic: str, about: str, usage: UsageLog | None = None
-) -> str | None:
+async def title_chat(llm: LLM, topic: str, about: str, usage: UsageLog | None = None) -> str | None:
     """A short title for a discussion that starts with `about`, or None if Haiku gave none."""
     began = time.monotonic()
-    response: Any = await client.messages.parse(
+    response: Any = await llm.parse(
         model=TITLE_MODEL,
         max_tokens=200,
         messages=[{"role": "user", "content": TITLE_PROMPT.format(topic=topic, about=about)}],

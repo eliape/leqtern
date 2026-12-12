@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from fakes import text, tool_use, usage
+from fakes import FakeLLM, text, tool_use, usage
 from fastapi.testclient import TestClient
 
 from leqtern import main
@@ -50,7 +50,7 @@ from leqtern.flashcards import (
     transcript,
 )
 from leqtern.register import Register
-from leqtern.tools import Toolbox
+from leqtern.tools import Toolbox, TopicDoc
 
 
 def basic(front: str, back: str, type: str = "basic") -> CardDraft:
@@ -155,8 +155,9 @@ def test_later_cards_of_a_batch_are_checked_against_earlier_ones() -> None:
 # ---- Stage 3 ----
 
 
-class FakeHaiku:
+class FakeHaiku(FakeLLM):
     def __init__(self, verdicts: list[PairVerdict]) -> None:
+        super().__init__()
         self.verdicts = verdicts
         self.requests: list[dict[str, Any]] = []
         self.messages = SimpleNamespace(parse=self._parse)
@@ -389,10 +390,11 @@ def test_closest_cards_by_wording_without_embeddings() -> None:
     assert found[0].front.endswith("entropy") or found[-1].front.endswith("entropy")
 
 
-class FakeCardClient:
+class FakeCardClient(FakeLLM):
     """beta.messages.parse plays the scripted turns; messages.parse is Haiku's duplicate check."""
 
     def __init__(self, turns: list[Any], verdicts: list[PairVerdict] | None = None) -> None:
+        super().__init__()
         self.turns = list(turns)
         self.requests: list[dict[str, Any]] = []
         self.beta = SimpleNamespace(messages=SimpleNamespace(parse=self._parse))
@@ -503,7 +505,11 @@ async def test_lookups_are_reported_and_the_reverse_of_a_deck_card_upgrades_it(t
         make_flashcards(
             fake,  # type: ignore[arg-type]
             request(),
-            Searching(None, []),  # type: ignore[arg-type]
+            # A document, so the lookup tools are offered.
+            Searching(
+                None,  # type: ignore[arg-type]
+                [TopicDoc("D1", SimpleNamespace(id="d1", name="Mechanics"), None, {})],  # type: ignore[arg-type]
+            ),
             Register(),
             Services(decks, embedder),
             "claude-opus-5-5",

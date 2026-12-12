@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 import numpy as np
-from anthropic import AsyncAnthropic
 from pydantic import BaseModel, Field
 from rapidfuzz import fuzz, process
 
@@ -44,9 +43,10 @@ from .dedup import (
     screen,
 )
 from .hints import answer_text
+from .llm import LLM, Round
 from .quiz import quiz_text, results_text
 from .register import Note, Register, pick
-from .tools import TOOLS, Toolbox, catalogue, lookup
+from .tools import TOOLS, Toolbox, catalogue, lookup_tools
 from .usage import UsageLog, call_from_response
 
 logger = logging.getLogger(__name__)
@@ -265,21 +265,8 @@ def system(request: FlashcardRequest, documents: str) -> list[dict[str, Any]]:
 # ---- Writing them ----
 
 
-def replayable(content: list[Any]) -> list[Any]:
-    """
-    A response's blocks to send back after a lookup, unchanged (thinking blocks must be), but
-    without the parsed output the SDK adds to text blocks, which is not part of the API's shape.
-    """
-    return [
-        b.model_dump(exclude={"parsed_output"}, exclude_none=True)
-        if hasattr(b, "model_dump")
-        else b
-        for b in content
-    ]
-
-
 async def write_cards(
-    client: AsyncAnthropic,
+    llm: LLM,
     request: FlashcardRequest,
     toolbox: Toolbox,
     blocks: list[dict[str, Any]],
@@ -289,60 +276,53 @@ async def write_cards(
     batch: str | None = None,
 ) -> list[WrittenCard]:
     """The model's cards, after any lookups it makes."""
-    messages: list[Any] = [{"role": "user", "content": blocks}]
     documents = catalogue(list(toolbox.docs.values()))
-    tools = LOOKUP_TOOLS if toolbox.docs else []
-    for n in range(MAX_ROUNDS):
-        options: dict[str, Any] = {}
-        if tools:
-            options["tools"] = tools
-            options["tool_choice"] = {"type": "none" if n == MAX_ROUNDS - 1 else "auto"}
-        began = time.monotonic()
-        response: Any = await client.beta.messages.parse(
-            model=model,
-            max_tokens=16000,
-            system=system(request, documents),  # type: ignore[arg-type]
-            messages=messages,
-            output_format=WrittenCards,
-            output_config={"effort": request.effort},
-            # If a safety check declines the request, the API retries it on a suitable model.
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-            **options,
-        )
-        tool_uses = [b for b in response.content if b.type == "tool_use"]
+
+    def log(r: Round) -> None:
         if usage:
             usage.record(
                 call_from_response(
                     "flashcards",
                     model,
-                    response,
-                    time.monotonic() - began,
+                    r.response,
+                    r.seconds,
                     effort=request.effort,
                     mode="write",
                     attached="chat" if request.messages else "spot",
                     chat_id=request.chat_id,
                     question=batch,
-                    round_no=n,
-                    tools=[b.name for b in tool_uses],
+                    round_no=r.round_no,
+                    tools=r.tools,
                 )
             )
-        if response.stop_reason == "refusal":
-            raise RuntimeError("The model declined to write cards for this.")
-        if response.stop_reason == "max_tokens":
-            raise RuntimeError("The cards got too long to finish. Try asking for fewer.")
-        if not tool_uses:
-            parsed = response.parsed_output
-            if parsed is None:
-                raise RuntimeError("No cards came back. Try again.")
-            return parsed.cards
-        results = []
-        for block in tool_uses:
-            on_step(toolbox.describe(block.name, block.input))
-            results.append(await lookup(toolbox, block))
-        messages.append({"role": "assistant", "content": replayable(response.content)})
-        messages.append({"role": "user", "content": results})
-    raise RuntimeError("No cards came back. Try again.")
+
+    tools = lookup_tools(toolbox, LOOKUP_TOOLS) if toolbox.docs else []
+    began = time.monotonic()
+    response: Any = await llm.parse(
+        model=model,
+        max_tokens=16000,
+        system=system(request, documents),
+        messages=[{"role": "user", "content": blocks}],
+        output_format=WrittenCards,
+        output_config={"effort": request.effort},
+        # If a safety check declines the request, the API retries it on a suitable model.
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",
+        tools=tools,
+        max_rounds=MAX_ROUNDS,
+        on_round=log,
+        on_event=lambda event: on_step(event["text"]) if event.get("type") == "step" else None,
+    )
+    if not tools:
+        log(Round(response, time.monotonic() - began, 0))
+    if response.stop_reason == "refusal":
+        raise RuntimeError("The model declined to write cards for this.")
+    if response.stop_reason == "max_tokens":
+        raise RuntimeError("The cards got too long to finish. Try asking for fewer.")
+    parsed = response.parsed_output
+    if parsed is None or any(b.type == "tool_use" for b in getattr(response, "content", [])):
+        raise RuntimeError("No cards came back. Try again.")
+    return parsed.cards
 
 
 def drafts(
@@ -463,7 +443,7 @@ def match_of(verdict: Verdict) -> dict[str, Any] | None:
 
 
 async def make_flashcards(
-    client: AsyncAnthropic,
+    llm: LLM,
     request: FlashcardRequest,
     toolbox: Toolbox,
     register: Register,
@@ -498,7 +478,7 @@ async def make_flashcards(
 
     steps: asyncio.Queue[str] = asyncio.Queue()
     writing = asyncio.create_task(
-        write_cards(client, request, toolbox, blocks, model, usage, steps.put_nowait, batch)
+        write_cards(llm, request, toolbox, blocks, model, usage, steps.put_nowait, batch)
     )
     try:
         while not writing.done() or not steps.empty():
@@ -530,7 +510,7 @@ async def make_flashcards(
     if grey:
         try:
             said = await adjudicate(
-                client, [(candidates[n], v.match.card) for n, v in grey if v.match], usage, batch
+                llm, [(candidates[n], v.match.card) for n, v in grey if v.match], usage, batch
             )
         except Exception:
             logger.exception("Checking similar cards with Haiku failed; keeping them, marked")

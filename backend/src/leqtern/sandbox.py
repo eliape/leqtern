@@ -9,8 +9,6 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from anthropic import AsyncAnthropic
-
 from .images import IMAGE_TYPES, keep_image
 
 logger = logging.getLogger(__name__)
@@ -66,7 +64,7 @@ def result_of(block: Any) -> tuple[str, list[str]]:
     return cut(output), files
 
 
-async def fetch_plots(client: AsyncAnthropic, file_ids: list[str], folder: Path) -> list[str]:
+async def fetch_plots(client: Any, file_ids: list[str], folder: Path) -> list[str]:
     """
     Keep the images among the files a run saved, as ids for /api/images, and delete every file
     from the Files API so they don't pile up there. Other files are not shown.

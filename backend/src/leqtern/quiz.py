@@ -11,9 +11,9 @@ import re
 import time
 from typing import Any, Literal
 
-from anthropic import AsyncAnthropic
 from pydantic import BaseModel, Field
 
+from .llm import LLM
 from .usage import UsageLog, call_from_response
 
 # Writes the short recommendation after a quiz: a cheap, quick model is enough.
@@ -418,7 +418,7 @@ class ReviewResult(BaseModel):
 
 
 async def review(
-    client: AsyncAnthropic,
+    llm: LLM,
     topic: str,
     about: str,
     quiz: QuizRecord,
@@ -443,7 +443,7 @@ async def review(
         topic=topic, about=about, quiz=quiz_text(quiz), results=results_text(quiz), grading=grading
     )
     began = time.monotonic()
-    response: Any = await client.messages.parse(
+    response: Any = await llm.parse(
         model=RECOMMEND_MODEL,
         max_tokens=2000,
         messages=[{"role": "user", "content": prompt}],

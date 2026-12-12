@@ -8,7 +8,6 @@ from functools import cache
 from typing import Annotated, Any
 from urllib.parse import quote, urlsplit
 
-import anthropic
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
@@ -24,6 +23,7 @@ from .flashcards import Services as FlashcardServices
 from .images import IMAGE_TYPES, keep_image
 from .index import Indexer
 from .library import Library
+from .llm import LLM, LLMError, make_llm
 from .notes import MAX_NOTE_CHARS, Note, NoteConflict, Notes, is_note_id
 from .quiz import QuizRecord, review
 from .register import (
@@ -77,19 +77,12 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@cache
-def _client(api_key: str) -> anthropic.AsyncAnthropic:
-    # One client per key, so questions reuse its connections instead of opening new ones.
-    return anthropic.AsyncAnthropic(api_key=api_key)
+def make_client(settings: Settings) -> LLM | None:
+    """The way to reach Claude that LLM_MODE names, or None without an API key in api mode."""
+    return make_llm(settings)
 
 
-def make_client(settings: Settings) -> anthropic.AsyncAnthropic | None:
-    if not settings.anthropic_api_key:
-        return None
-    return _client(settings.anthropic_api_key)
-
-
-def get_client(settings: Annotated[Settings, Depends(get_settings)]) -> anthropic.AsyncAnthropic:
+def get_client(settings: Annotated[Settings, Depends(get_settings)]) -> LLM:
     client = make_client(settings)
     if client is None:
         raise HTTPException(
@@ -363,16 +356,8 @@ def usage(services: ServicesDep) -> dict[str, Any]:
 
 
 def error_message(error: Exception) -> str:
-    if isinstance(error, anthropic.AuthenticationError):
-        return "The API key in backend/.env was not accepted."
-    if isinstance(error, anthropic.RateLimitError):
-        return "Too many requests right now. Try again in a moment."
-    if isinstance(error, anthropic.BadRequestError):
-        return f"The request was rejected: {error.message}"
-    if isinstance(error, anthropic.APIStatusError):
-        return f"The model service returned an error ({error.status_code}). Try again."
-    if isinstance(error, anthropic.APIConnectionError):
-        return "Could not reach the model service. Check your internet connection."
+    if isinstance(error, LLMError):
+        return str(error)
     return "Something went wrong while answering."
 
 
@@ -394,9 +379,7 @@ async def register_notes(
         return None, ""
 
 
-async def events(
-    client: anthropic.AsyncAnthropic, request: AskRequest, services: Services
-) -> AsyncIterator[str]:
+async def events(client: LLM, request: AskRequest, services: Services) -> AsyncIterator[str]:
     """The answer as newline-delimited JSON: text pieces and lookup steps, then done or an error."""
     try:
         toolbox = Toolbox(
@@ -426,7 +409,7 @@ async def events(
 @app.post("/api/ask")
 def ask(
     request: AskRequest,
-    client: Annotated[anthropic.AsyncAnthropic, Depends(get_client)],
+    client: Annotated[LLM, Depends(get_client)],
     services: ServicesDep,
 ) -> StreamingResponse:
     if not request.messages or request.messages[-1].role != "user":
@@ -443,7 +426,7 @@ class RecommendRequest(BaseModel):
 @app.post("/api/quiz/recommendation")
 async def quiz_recommendation(
     request: RecommendRequest,
-    client: Annotated[anthropic.AsyncAnthropic, Depends(get_client)],
+    client: Annotated[LLM, Depends(get_client)],
     services: ServicesDep,
 ) -> dict[str, Any]:
     """
@@ -471,7 +454,7 @@ class TitleRequest(BaseModel):
 @app.post("/api/chat-title")
 async def chat_title(
     request: TitleRequest,
-    client: Annotated[anthropic.AsyncAnthropic, Depends(get_client)],
+    client: Annotated[LLM, Depends(get_client)],
     services: ServicesDep,
 ) -> dict[str, str | None]:
     """A few words naming a discussion, from its first question."""
@@ -503,7 +486,7 @@ def topic_register_id(topic_id: str) -> str:
 async def note_discussion(
     topic_id: str,
     request: DiscussionRequest,
-    client: Annotated[anthropic.AsyncAnthropic, Depends(get_client)],
+    client: Annotated[LLM, Depends(get_client)],
     services: ServicesDep,
 ) -> dict[str, int]:
     """
@@ -581,7 +564,7 @@ def topic_deck(topic_id: str, services: ServicesDep) -> dict[str, Any]:
 
 
 async def flashcard_events(
-    client: anthropic.AsyncAnthropic, request: FlashcardRequest, services: Services
+    client: LLM, request: FlashcardRequest, services: Services
 ) -> AsyncIterator[str]:
     """Making cards as newline-delimited JSON: lookup steps, then the result or an error."""
     ids = list(request.docs)
@@ -613,7 +596,7 @@ async def flashcard_events(
 def make_cards(
     topic_id: str,
     request: FlashcardRequest,
-    client: Annotated[anthropic.AsyncAnthropic, Depends(get_client)],
+    client: Annotated[LLM, Depends(get_client)],
     services: ServicesDep,
 ) -> StreamingResponse:
     """Write flashcards from a spot in a PDF or a discussion, for the reader to preview."""

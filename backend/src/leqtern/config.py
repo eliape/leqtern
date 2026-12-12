@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -13,6 +14,9 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", extra="ignore")
 
+    # How the backend reaches Claude: "api" with the key below, billed per token, or
+    # "subscription" through Claude Code signed in with your own Claude plan (see llm/).
+    llm_mode: Literal["api", "subscription"] = "api"
     anthropic_api_key: str | None = None
     # Where uploaded PDFs, their indexes and the usage log are kept. A relative path is taken
     # from the backend folder.
