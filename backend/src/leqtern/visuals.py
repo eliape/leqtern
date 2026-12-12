@@ -33,7 +33,11 @@ VISUAL_TOOL: dict[str, Any] = {
         "leq.select({label, options, value}): controls below the visual; read .value.\n"
         "- leq.draw(fn): runs fn now and again whenever a control changes; return "
         "leq.plot(...) from it to redraw a chart, or move 3D objects in it.\n"
-        "- leq.note(text): a line of text; .set(text) changes it (live readouts).\n"
+        "- leq.note(text): a line of text under the visual; .set(text) changes it. Use it "
+        "for live readouts of what the reader is learning, in the topic's notation with the "
+        "numbers filled in: a state as $|\\psi\\rangle = 0.92|0\\rangle + (0.1 + 0.38i)"
+        "|1\\rangle$, not only a probability. Round with leq.fmt(x) (2 decimals); "
+        "leq.cfmt(re, im) writes a complex number.\n"
         "- leq.scene3d(): a 3D view the reader drags to turn, z up. Its parts: "
         "s.sphere({radius, opacity}), s.axes({length, labels}), s.arrow(to, {from, color, "
         "label}), s.point(at, {color}), s.line(points, {color}), s.label(text, at), "
@@ -46,7 +50,10 @@ VISUAL_TOOL: dict[str, Any] = {
         "const th = leq.slider({label: '$\\\\theta$', max: Math.PI, value: 1})\n"
         "const s = leq.scene3d(); s.sphere(); s.axes()\n"
         "const v = s.arrow([0, 0, 1], {label: '$|\\\\psi\\\\rangle$'})\n"
-        "leq.draw(() => v.set([Math.sin(th.value), 0, Math.cos(th.value)]))"
+        "const r = leq.note()\n"
+        "leq.draw(() => { const t = th.value; v.set([Math.sin(t), 0, Math.cos(t)])\n"
+        "  r.set(`$|\\\\psi\\\\rangle = ${leq.fmt(Math.cos(t / 2))}|0\\\\rangle + "
+        "${leq.fmt(Math.sin(t / 2))}|1\\\\rangle$`) })"
     ),
     "input_schema": {
         "type": "object",

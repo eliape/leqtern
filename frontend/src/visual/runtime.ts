@@ -58,9 +58,29 @@ new ResizeObserver(() => tell({ kind: 'size', height: Math.ceil(document.documen
 
 // ---- Text with maths ----------------------------------------------------------------------
 
+/** A number for reading: at most `digits` decimals, no trailing zeros, no "-0". */
+function fmt(value: number, digits = 2): string {
+  if (!Number.isFinite(value)) return String(value)
+  const text = value.toFixed(digits).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')
+  return text === '-0' ? '0' : text
+}
+
+/** A complex number a + bi for reading, e.g. "0.1 + 0.38i", "-0.5i", "1". */
+function cfmt(re: number, im: number, digits = 2): string {
+  const a = fmt(re, digits)
+  const b = fmt(Math.abs(im), digits)
+  if (b === '0') return a
+  const bi = `${b === '1' ? '' : b}i`
+  if (a === '0') return im < 0 ? `-${bi}` : bi
+  return `${a} ${im < 0 ? '-' : '+'} ${bi}`
+}
+
+// Long decimals the code didn't round (0.8447492164758734) are cut to two places wherever shown.
+const roundLong = (text: string) => text.replace(/-?\d+\.\d{4,}/g, (n) => fmt(+n))
+
 /** Text with $...$ maths typeset, as HTML. */
 function texHtml(text: string): string {
-  return String(text)
+  return roundLong(String(text))
     .split(/(\$[^$]+\$)/)
     .map((part) =>
       /^\$[^$]+\$$/.test(part)
@@ -153,7 +173,7 @@ function slider({ label, min = 0, max = 1, step, value, format }: SliderOptions 
   input.value = String(value ?? min)
   const readout = document.createElement('span')
   readout.className = 'leq-value'
-  const show = () => (readout.textContent = format ? format(+input.value) : String(Math.round(+input.value * 100) / 100))
+  const show = () => (readout.textContent = format ? format(+input.value) : fmt(+input.value))
   show()
   input.addEventListener('input', () => {
     show()
@@ -506,7 +526,7 @@ function scene3d({ height, camera: eye = [4.4, 1.6, 1.5], target = [0, 0, 0] }: 
 
 // ---- Running the model's code -------------------------------------------------------------
 
-const leq = { colors, theme, plot, slider, toggle, select, draw, note, scene3d, tex: texHtml }
+const leq = { colors, theme, plot, slider, toggle, select, draw, note, scene3d, fmt, cfmt, tex: texHtml }
 
 /** Runs a visual's code (the frame calls this), then tells the chat whether it drew. */
 function run(code: (leq: unknown, Plot: unknown, THREE: unknown, data: unknown) => void) {
