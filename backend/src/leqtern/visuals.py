@@ -35,7 +35,7 @@ VISUAL_TOOL: dict[str, Any] = {
         "buttons, one picked), leq.select({label, options, value}) (a dropdown, for more), "
         "leq.button({label, onClick}) (an action: measure, reset, new sample; redraws after). "
         "leq.layout('right') puts them in a column beside it instead, for a tall drawing "
-        "such as a 3D view or a square plot.\n"
+        "such as a 3D view or a square plot with a few controls (keep many buttons below).\n"
         "- leq.draw(fn): runs fn now and again whenever a control changes; return "
         "leq.plot(...) from it to redraw a chart, or move 3D objects in it.\n"
         "- leq.note(text): a line of text under the visual; .set(text) changes it. Under an "

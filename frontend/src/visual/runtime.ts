@@ -169,7 +169,7 @@ style.textContent = `
   .leq-slot { display: flex; justify-content: center; }
   .leq-slot + .leq-slot { margin-top: 12px; }
   .leq-note { margin: 8px 0 0; text-align: center; }
-  .leq-scene { position: relative; border-radius: 8px; cursor: grab; touch-action: none; }
+  .leq-scene { position: relative; overflow: hidden; border-radius: 8px; cursor: grab; touch-action: none; }
   .leq-scene:active { cursor: grabbing; }
   .leq-label { color: ${theme.text}; font-size: 13px; pointer-events: none; white-space: nowrap; }
   .leq-chart { position: relative; }
@@ -181,7 +181,10 @@ style.textContent = `
   figure { margin: 0; }
   @media (min-width: 440px) {
     body.leq-right { display: flex; align-items: stretch; }
-    body.leq-right #leq-main { flex: 1; min-width: 0; }
+    body.leq-right #leq-main { flex: 1 1 60%; min-width: 0; }
+    body.leq-right #leq-controls { flex: 0 1 auto; max-width: 38%; min-width: 0; }
+    body.leq-right .leq-buttons { flex-direction: column; align-items: stretch; }
+    body.leq-right .leq-button { white-space: normal; }
     body.leq-right #leq-controls { grid-template-columns: auto auto; align-content: center; justify-content: start;
       margin: 0 0 0 16px; padding: 0 0 0 16px; border-top: none; border-left: 1px solid ${theme.border}; }
     body.leq-right #leq-controls:empty { display: none; }
