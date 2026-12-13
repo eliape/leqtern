@@ -103,10 +103,11 @@ describe('FlashcardManager', () => {
     await waitFor(() => expect(dialog.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument())
     expect(dialog.getByText('Basic and reversed', { selector: '.meta span' })).toBeInTheDocument()
 
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     const field = dialog.getByText('What is a field?').closest('li')!
     await fireEvent.click(within(field).getByRole('button', { name: 'Delete' }))
-    expect(window.confirm).toHaveBeenCalledWith('Delete this card?')
+    const ask = await screen.findByRole('alertdialog', { name: 'Delete this card?' })
+    expect(ask).toHaveAccessibleDescription('This can’t be undone.')
+    await fireEvent.click(within(ask).getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(dialog.queryByText('What is a field?')).not.toBeInTheDocument())
   })
 

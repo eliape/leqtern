@@ -1,3 +1,4 @@
+import { askConfirm } from './ask'
 import { discussions, type Workspace } from './workspace.svelte'
 
 /**
@@ -6,10 +7,11 @@ import { discussions, type Workspace } from './workspace.svelte'
  * points at Archive, which keeps it all. It always asks, since a topic can have a deck or notes
  * without any PDFs or discussions left.
  */
-export function confirmDeleteTopic(workspace: Workspace, id: string, name: string) {
+export async function confirmDeleteTopic(workspace: Workspace, id: string, name: string) {
   const topic = workspace.topics.find((t) => t.id === id)
   if (!topic) return
-  if (confirm(deleteTopicQuestion(name, topic.docIds.length, discussions(topic).length))) workspace.deleteTopic(id)
+  const question = deleteTopicQuestion(name, topic.docIds.length, discussions(topic).length)
+  if (await askConfirm(question, { title: 'Delete this topic?', destructive: true })) workspace.deleteTopic(id)
 }
 
 export function deleteTopicQuestion(name: string, pdfs: number, chats: number): string {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { askConfirm, showNotice } from './ask'
   import { tick } from 'svelte'
   import { slide } from 'svelte/transition'
   import { FLASHCARD_ICON } from './flashcards'
@@ -134,10 +135,11 @@
   }
 
   /** Take a PDF out of its topic. Unlike closing its tab, the model no longer sees it. */
-  function removeSource(id: string, name: string) {
+  async function removeSource(id: string, name: string) {
     const others = workspace.otherTopicsWith(id).map((t) => `“${t.name}”`)
     const stays = others.length ? ` It stays in ${others.join(', ')}.` : ''
-    if (confirm(`Delete “${name}” from this topic? The chat will no longer draw on it.${stays}`)) workspace.removeDoc(id)
+    const question = `The chat will no longer draw on it.${stays}`
+    if (await askConfirm(question, { title: `Delete “${name}” from this topic?`, destructive: true })) workspace.removeDoc(id)
   }
 
   const remove = (id: string, name: string) => confirmDeleteTopic(workspace, id, name)
@@ -150,7 +152,7 @@
     try {
       downloadNote(workspace.docName(id), (await fetchNote(serverId)).text)
     } catch (error) {
-      alert(`Could not download the note (${error instanceof Error ? error.message : String(error)}).`)
+      void showNotice(`Could not download the note (${error instanceof Error ? error.message : String(error)}).`)
     }
   }
 
@@ -199,8 +201,9 @@
     onopenchat?.()
   }
 
-  function removeChat(topicId: string, chatId: string, title: string) {
-    if (confirm(`Delete the discussion “${title}”?`)) workspace.deleteChat(topicId, chatId)
+  async function removeChat(topicId: string, chatId: string, title: string) {
+    if (await askConfirm(`“${title}” will be deleted for good.`, { title: 'Delete this discussion?', destructive: true }))
+      workspace.deleteChat(topicId, chatId)
   }
 
   async function newTopic() {

@@ -7,6 +7,7 @@
   --muted: #59636e;
   --accent: #0969da;
   --danger: #cf222e;
+  --danger-fill: #cf222e;
   /* Marks a Socratic session in the chat. */
   --socratic: #8250df;
   /* Quiz marks: right, and partly right. Quiz and hint cards are otherwise neutral, so colour in the chat marks a mode (Socratic). */
@@ -41,6 +42,7 @@
   --muted: #9198a1;
   --accent: #4493f8;
   --danger: #ff7b72;
+  --danger-fill: #da3633;
   --socratic: #ab7df8;
   --right: #3fb950;
   --partly: #d29922;
@@ -64,6 +66,7 @@
     --muted: #9198a1;
     --accent: #4493f8;
     --danger: #ff7b72;
+    --danger-fill: #da3633;
     --socratic: #ab7df8;
     --right: #3fb950;
     --partly: #d29922;

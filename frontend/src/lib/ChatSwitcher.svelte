@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { askConfirm } from './ask'
   import { tick } from 'svelte'
   import { chatOf, chatTitle, discussions, type Topic, type Workspace } from './workspace.svelte'
 
@@ -47,7 +48,8 @@
    */
   async function remove(chatId: string) {
     const chat = listed.find((c) => c.id === chatId)
-    if (!chat || !confirm(`Delete the discussion “${chatTitle(chat)}”?`)) return
+    if (!chat) return
+    if (!(await askConfirm(`“${chatTitle(chat)}” will be deleted for good.`, { title: 'Delete this discussion?', destructive: true }))) return
     const at = listed.indexOf(chat)
     const wasOpen = chatId === current.id
     workspace.deleteChat(topic.id, chatId)

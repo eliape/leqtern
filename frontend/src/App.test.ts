@@ -21,6 +21,13 @@ beforeEach(() => {
   localStorage.setItem('leqtern.sidebarPinned', '1')
 })
 
+/** Answer the app's own confirm dialog with its red Delete button, after checking what it asks. */
+async function confirmDialog(title: string, message?: string) {
+  const dialog = await screen.findByRole('alertdialog', { name: title })
+  if (message !== undefined) expect(dialog).toHaveAccessibleDescription(message)
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+}
+
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -133,19 +140,18 @@ describe('saving', () => {
         throw new Error('offline')
       }),
     )
-    vi.stubGlobal('confirm', vi.fn().mockReturnValue(true))
     render(App)
     const sidebar = within(screen.getByRole('complementary', { name: 'Topics' }))
 
     await fireEvent.click(await sidebar.findByRole('button', { name: 'Actions for shared.pdf' }))
     await fireEvent.click(sidebar.getByRole('menuitem', { name: 'Delete' }))
-    expect(confirm).toHaveBeenCalledWith('Delete “shared.pdf” from this topic? The chat will no longer draw on it. It stays in “Calculus”.')
+    await confirmDialog('Delete “shared.pdf” from this topic?', 'The chat will no longer draw on it. It stays in “Calculus”.')
     await waitFor(() => expect(saves).toHaveLength(1), { timeout: 2000 })
     expect(saves[0]).not.toContain('release=')
 
     await fireEvent.click(sidebar.getByRole('button', { name: 'Actions for own.pdf' }))
     await fireEvent.click(sidebar.getByRole('menuitem', { name: 'Delete' }))
-    expect(confirm).toHaveBeenLastCalledWith('Delete “own.pdf” from this topic? The chat will no longer draw on it.')
+    await confirmDialog('Delete “own.pdf” from this topic?', 'The chat will no longer draw on it.')
     await waitFor(() => expect(saves).toHaveLength(2), { timeout: 2000 })
     expect(saves[1]).toContain('&release=own')
     expect(saves[1]).not.toContain('shared')
@@ -174,11 +180,11 @@ describe('saving', () => {
           throw new Error('offline')
         }),
       )
-      vi.stubGlobal('confirm', vi.fn().mockReturnValue(true))
       render(App)
       const sidebar = within(screen.getByRole('complementary', { name: 'Topics' }))
       await fireEvent.click(await sidebar.findByRole('button', { name: 'Actions for own.pdf' }))
       await fireEvent.click(sidebar.getByRole('menuitem', { name: 'Delete' }))
+      await confirmDialog('Delete “own.pdf” from this topic?')
       await vi.advanceTimersByTimeAsync(600)
       expect(saves).toHaveLength(1)
       expect(saves[0]).toContain('release=own')
@@ -309,13 +315,13 @@ describe('App', () => {
 
   it('deletes a topic after confirming', async () => {
     renderOffline()
-    vi.stubGlobal('confirm', vi.fn().mockReturnValue(true))
     await pick(pdf('slides.pdf'))
     await screen.findByRole('tab', { name: 'slides.pdf' })
     await showTopics()
     await fireEvent.click(screen.getByRole('button', { name: 'Actions for slides' }))
     await fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
-    expect(confirm).toHaveBeenCalledWith(
+    await confirmDialog(
+      'Delete this topic?',
       'Delete “slides” for good? This deletes its PDF and its flashcards and notes. A PDF that is also in another topic stays there. Archive it instead to keep everything.',
     )
     expect(screen.queryByRole('tab')).not.toBeInTheDocument()

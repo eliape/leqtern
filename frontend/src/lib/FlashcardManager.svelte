@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { askConfirm } from './ask'
   import CardEditor from './CardEditor.svelte'
   import type { Pick } from './context'
   import {
@@ -93,7 +94,8 @@
 
   async function remove(c: Card) {
     const inAnki = c.last_exported_at !== null
-    if (!confirm(inAnki ? 'Delete this card? It is in Anki too, so delete it there as well.' : 'Delete this card?')) return
+    const question = inAnki ? 'It is in Anki too, so delete it there as well.' : 'This can’t be undone.'
+    if (!(await askConfirm(question, { title: 'Delete this card?', destructive: true }))) return
     if (editingId === c.id) editingId = draft = undefined
     await run(() => deleteCard(topic.id, c.id))
   }
