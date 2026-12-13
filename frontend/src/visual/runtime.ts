@@ -144,10 +144,10 @@ style.textContent = `
   html, body { margin: 0; background: ${theme.surface}; color: ${theme.text}; font: 15px/1.45 ${MATH_FONT}; }
   body { padding: 0; overflow: hidden; }
   .katex { font-size: 1.08em; }
-  #leq-controls { display: grid; grid-template-columns: repeat(3, auto); justify-content: center; align-items: center; gap: 8px 10px; margin: 12px 0 2px; }
+  #leq-controls { font-family: ${theme.font}; display: grid; grid-template-columns: repeat(3, auto); justify-content: center; align-items: center; gap: 8px 10px; margin: 12px 0 2px; }
   #leq-controls:empty { display: none; }
   .leq-control { display: contents; font-size: 13px; line-height: 1.2; }
-  .leq-control > * { font-size: 13px; }
+  .leq-control > * { font-size: 13px; font-family: ${theme.font}; }
   .leq-name { justify-self: end; }
   .leq-control > :last-child:nth-child(2) { grid-column: span 2; justify-self: start; }
   .leq-control > :only-child { grid-column: 1 / -1; justify-self: center; }
