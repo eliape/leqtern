@@ -140,7 +140,7 @@
   let sidebarPeek = $state(false)
   const sidebarOpen = $derived(sidebarPinned || sidebarPeek)
   let peekTimer: ReturnType<typeof setTimeout> | undefined
-  const PEEK_GRACE_MS = 200
+  const PEEK_GRACE_MS = 120
   // A panel opened from the sidebar (Settings, Scope and conventions, …) covers it, which counts
   // as the pointer leaving. The sidebar stays behind the panel instead, and once the panel is
   // closed the countdown starts with the pointer's next move, unless that move is over the sidebar.
