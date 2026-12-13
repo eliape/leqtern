@@ -133,18 +133,49 @@
       await flush()
       workspace.noteEditing[docId] = false
       await tick()
-      if (place && scroller) scroller.scrollTop = readingTop(place)
+      if (place) holdScroll(() => scroller, () => readingTop(place))
     } else {
       const place = readingPlace()
       workspace.noteEditing[docId] = true
       await tick()
       if (!editor) return
-      const tops = editorSectionTops()
-      const at = place ? offsets()[place.section - 1] ?? 0 : 0
-      editor.focus({ preventScroll: true })
+      // The caret goes on the first line in view, so a browser that scrolls to the caret
+      // when the editor gets focus (Firefox, Safari) lands in the same place.
+      const at = place ? caretAt(place) : 0
       editor.setSelectionRange(at, at)
-      editor.scrollTop = place ? topOf(tops, place, editor.scrollHeight) : 0
+      editor.focus({ preventScroll: true })
+      const tops = editorSectionTops()
+      holdScroll(() => editor, () => (place ? topOf(tops, place, editor?.scrollHeight ?? 0) : 0))
     }
+  }
+
+  /**
+   * Scroll to a place now and again over the next few frames, as browsers can still move a
+   * view that has just appeared (or a textarea that just got focus) after this runs.
+   */
+  function holdScroll(view: () => HTMLElement | undefined, top: () => number) {
+    const apply = () => {
+      const el = view()
+      if (el) el.scrollTop = top()
+    }
+    apply()
+    let frames = 0
+    const again = () => {
+      apply()
+      if (++frames < 3) requestAnimationFrame(again)
+    }
+    requestAnimationFrame(again)
+    setTimeout(apply, 120)
+  }
+
+  /** The start of the line a place falls on in the note's text. */
+  function caretAt(place: Place): number {
+    const starts = offsets()
+    const start = starts[place.section - 1] ?? 0
+    const end = starts[place.section] ?? text.length
+    const at = Math.round(start + place.into * (end - start))
+    const line = text.lastIndexOf('\n', at - 1) + 1
+    return Math.max(start, Math.min(line, text.length))
   }
 
   /** Where each section starts in the note's text. */
