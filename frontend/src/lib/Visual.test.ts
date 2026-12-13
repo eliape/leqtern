@@ -5,7 +5,7 @@ import { dropVisual, splitVisuals } from './markdown'
 import { visualDocument } from './visualFrame'
 
 const ID = 'a'.repeat(32)
-const theme = { dark: false, text: '#000', muted: '#555', border: '#ccc', surface: '#fff', background: '#eee', accent: '#06c', font: 'system-ui' }
+const theme = { dark: false, text: '#000', muted: '#555', border: '#ccc', surface: '#fff', background: '#eee', accent: '#06c', danger: '#cf222e', font: 'system-ui' }
 
 function backend() {
   const calls: { url: string; body?: string }[] = []
