@@ -287,3 +287,62 @@ body {
   font-size: 1em;
   white-space: nowrap;
 }
+
+/* A fold like "Thought for 4s": a muted line with a chevron that turns when it opens. */
+.fold > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.1rem 0.3rem 0.1rem 0;
+  border-radius: var(--radius);
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+.fold > summary:hover {
+  color: CanvasText;
+}
+.fold > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.fold > summary .chevron {
+  width: 0.75rem;
+  height: 0.75rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.15s;
+}
+.fold[open] > summary .chevron {
+  transform: rotate(90deg);
+}
+
+/* Text for something still under way ("Thinking…", "Searching…"), with a light sweeping across it. */
+.thinking {
+  color: var(--muted);
+  background: linear-gradient(90deg, var(--muted) 35%, CanvasText 50%, var(--muted) 65%) 0 0 / 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: shimmer 1.6s linear infinite;
+}
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thinking {
+    animation: none;
+    -webkit-text-fill-color: currentColor;
+  }
+}
