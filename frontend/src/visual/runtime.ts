@@ -91,46 +91,46 @@ function texHtml(text: string): string {
     .join('')
 }
 
-const GREEK: Record<string, string> = {
-  alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ',
-  vartheta: 'ϑ', iota: 'ι', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', rho: 'ρ', sigma: 'σ',
-  tau: 'τ', upsilon: 'υ', phi: 'φ', varphi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω', Gamma: 'Γ', Delta: 'Δ',
-  Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Pi: 'Π', Sigma: 'Σ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω', hbar: 'ħ', ell: 'ℓ',
-  infty: '∞', cdot: '·', times: '×', pm: '±', mp: '∓', le: '≤', leq: '≤', ge: '≥', geq: '≥', ne: '≠', neq: '≠',
-  approx: '≈', partial: '∂', nabla: '∇', degree: '°', circ: '°', langle: '⟨', rangle: '⟩', to: '→', rightarrow: '→',
-}
-const SUB: Record<string, string> = Object.fromEntries(
-  [...'0123456789+-=()aehijklmnoprstuvx'].map((c, i) => [c, '₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ'[i]]),
-)
-const SUP: Record<string, string> = Object.fromEntries([...'0123456789+-=()n'].map((c, i) => [c, '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿ'[i]]))
-const script = (text: string, map: Record<string, string>, mark: string) =>
-  [...text].every((c) => c in map) ? [...text].map((c) => map[c]).join('') : `${mark}${text.length > 1 ? `(${text})` : text}`
-
-/** Plain text for $maths$ where KaTeX can't go (chart tooltips): Greek letters, sub- and superscripts. */
-function texPlain(text: string): string {
-  return text.replace(/\$([^$]+)\$/g, (_, tex: string) => {
-    let out = tex
-      .replace(/\\(?:mathrm|text|mathit|mathbf|operatorname)\{([^{}]*)\}/g, '$1')
-      .replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, '$1/$2')
-      .replace(/\\sqrt\{([^{}]*)\}/g, '√($1)')
-      .replace(/\\([A-Za-z]+)/g, (m, name: string) => GREEK[name] ?? (name === 'left' || name === 'right' ? '' : name))
-      .replace(/\\[,;:! ]/g, ' ')
-    out = out.replace(/_\{([^{}]*)\}|_(\S)/g, (_m, a?: string, b?: string) => script(a ?? b ?? '', SUB, '_'))
-    out = out.replace(/\^\{([^{}]*)\}|\^(\S)/g, (_m, a?: string, b?: string) => script(a ?? b ?? '', SUP, '^'))
-    return out.replace(/[{}]/g, '')
-  })
-}
-
-/** Keeps a chart's hover tooltips free of raw $LaTeX$: Plot draws them on each pointer move. */
-function plainTips(svg: Element) {
-  const fix = () => {
-    for (const span of svg.querySelectorAll('[aria-label="tip"] tspan')) {
-      for (const node of span.childNodes) {
-        if (node.nodeType === Node.TEXT_NODE && (node as Text).data.includes('$')) (node as Text).data = texPlain((node as Text).data)
-      }
-    }
+/**
+ * Shows a chart's hover tooltips as HTML, so their $maths$ is typeset. Plot draws each tooltip as
+ * SVG text on every pointer move; that one is kept hidden and copied into a box on the same side
+ * of the pointed spot.
+ */
+function htmlTips(box: HTMLElement) {
+  const tip = document.createElement('div')
+  tip.className = 'leq-tip'
+  tip.hidden = true
+  box.append(tip)
+  const html = (node: Node): string => {
+    if (node.nodeType === Node.TEXT_NODE) return texHtml((node as Text).data.replace(/​/g, ''))
+    if (!(node instanceof Element)) return ''
+    const inner = [...node.childNodes].map(html).join('')
+    if (node.getAttribute('font-weight') === 'bold') return `<b>${inner}</b>`
+    const fill = node.getAttribute('fill')
+    if (fill && node.tagName === 'tspan' && node.parentElement?.tagName === 'tspan') return `<span style="color:${fill.replace(/[^#\w(),.% -]/g, '')}">${inner}</span>`
+    return inner
   }
-  new MutationObserver(fix).observe(svg, { childList: true, subtree: true, characterData: true })
+  const update = () => {
+    const shown = box.querySelector('svg [aria-label="tip"] > g')
+    const path = shown?.querySelector('path')
+    const text = shown?.querySelector('text')
+    const at = (shown as SVGGElement | null)?.getScreenCTM()
+    if (!shown || !path || !text || !at) return void (tip.hidden = true)
+    tip.innerHTML = [...text.children].map((line) => `<div>${html(line)}</div>`).join('')
+    tip.hidden = false
+    const frame = box.getBoundingClientRect()
+    const drawn = path.getBoundingClientRect()
+    const x = at.e - frame.left
+    const y = at.f - frame.top
+    const below = drawn.top >= at.f - 1
+    const side = drawn.left >= at.e - 1 ? 0 : drawn.right <= at.e + 1 ? -100 : -50
+    const gap = 8
+    tip.style.left = `${x + (side === 0 ? -4 : side === -100 ? 4 : 0)}px`
+    tip.style.top = `${below ? y + gap : y - gap}px`
+    tip.style.transform = `translate(${side}%, ${below ? 0 : -100}%)`
+  }
+  const watch = new MutationObserver(update)
+  for (const svg of box.querySelectorAll('svg')) watch.observe(svg, { childList: true, subtree: true, characterData: true })
 }
 
 // Axis labels are set in KaTeX's font, so they read like the maths around them.
@@ -250,7 +250,10 @@ style.textContent = `
     body.leq-right .leq-control input[type=range] { width: 120px; }
     body.leq-right .leq-control > :last-child:nth-child(2) { grid-column: 1 / -1; }
   }
-  [aria-label="tip"] { fill: ${theme.surface}; stroke: ${theme.border}; }
+  [aria-label="tip"] { visibility: hidden; }
+  .leq-tip { position: absolute; z-index: 2; pointer-events: none; padding: 5px 9px; font-size: 12px; line-height: 1.5; white-space: nowrap; color: ${theme.text}; background: ${theme.surface}; border: 1px solid ${theme.border}; border-radius: 6px; box-shadow: 0 3px 8px rgba(0, 0, 0, ${theme.dark ? 0.4 : 0.12}); font-variant-numeric: tabular-nums; }
+  .leq-tip b { font-weight: 600; margin-right: 4px; }
+  .leq-tip .katex { font-size: 1.05em; }
 `
 document.head.append(style)
 const controlsRow = document.createElement('div')
@@ -635,7 +638,7 @@ function plot(options: Record<string, unknown> = {}) {
   const box = document.createElement('div')
   box.className = 'leq-chart'
   box.append(chart)
-  for (const svg of box.querySelectorAll('svg')) plainTips(svg)
+  htmlTips(box)
   if (!drawing) {
     slot().append(box)
     typeset(box)
