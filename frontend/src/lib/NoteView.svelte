@@ -123,18 +123,101 @@
     await saving
   }
 
+  // Switching between reading and editing keeps the place: the section at the top of the view
+  // and how far into it, in the other mode's layout.
+  type Place = { section: number; into: number }
+
   async function toggleMode() {
-    const section = currentSection()
     if (editing) {
+      const place = editorPlace()
       await flush()
       workspace.noteEditing[docId] = false
       await tick()
-      if (section) scrollToSection(section, 'auto')
+      if (place && scroller) scroller.scrollTop = readingTop(place)
     } else {
+      const place = readingPlace()
       workspace.noteEditing[docId] = true
       await tick()
-      placeCaret(section)
+      if (!editor) return
+      const tops = editorSectionTops()
+      const at = place ? offsets()[place.section - 1] ?? 0 : 0
+      editor.focus({ preventScroll: true })
+      editor.setSelectionRange(at, at)
+      editor.scrollTop = place ? topOf(tops, place, editor.scrollHeight) : 0
     }
+  }
+
+  /** Where each section starts in the note's text. */
+  function offsets(): number[] {
+    let from = 0
+    return sections.map((section) => {
+      const found = text.indexOf(section.text, from)
+      if (found === -1) return from
+      from = found + section.text.length
+      return found
+    })
+  }
+
+  /** The y of a place, from the tops of the sections in that layout. */
+  function topOf(tops: number[], place: Place, end: number): number {
+    if (place.section === 1 && place.into === 0) return 0
+    const top = tops[place.section - 1] ?? 0
+    const next = tops[place.section] ?? end
+    return top + place.into * (next - top)
+  }
+
+  /** The place from the tops of the sections in a layout, at scroll position y. */
+  function placeAt(tops: number[], y: number, end: number): Place | undefined {
+    if (!tops.length || y <= 0) return undefined
+    let i = 0
+    while (i + 1 < tops.length && tops[i + 1] <= y) i++
+    const next = tops[i + 1] ?? end
+    return { section: i + 1, into: next > tops[i] ? Math.min(1, Math.max(0, (y - tops[i]) / (next - tops[i]))) : 0 }
+  }
+
+  function readingTops(): number[] {
+    if (!scroller) return []
+    const base = scroller.getBoundingClientRect().top - scroller.scrollTop
+    return [...scroller.querySelectorAll<HTMLElement>('[data-section]')].map((el) => el.getBoundingClientRect().top - base)
+  }
+
+  function readingPlace(): Place | undefined {
+    return scroller && placeAt(readingTops(), scroller.scrollTop, scroller.scrollHeight)
+  }
+
+  function readingTop(place: Place): number {
+    return scroller ? topOf(readingTops(), place, scroller.scrollHeight) : 0
+  }
+
+  function editorPlace(): Place | undefined {
+    return editor && placeAt(editorSectionTops(), editor.scrollTop, editor.scrollHeight)
+  }
+
+  /**
+   * Where each section starts in the editor, in pixels from the top of its text. A textarea can't
+   * say where a character is, so the text is laid out again in a hidden copy with the same styles.
+   */
+  function editorSectionTops(): number[] {
+    if (!editor) return []
+    const style = getComputedStyle(editor)
+    const copy = document.createElement('div')
+    for (const name of ['boxSizing', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'tabSize'] as const) {
+      copy.style[name] = style[name]
+    }
+    Object.assign(copy.style, { position: 'absolute', visibility: 'hidden', top: '0', left: '0', whiteSpace: 'pre-wrap', overflowWrap: 'break-word' })
+    copy.style.width = `${editor.clientWidth}px`
+    const starts = offsets()
+    const marks = starts.map((start, i) => {
+      copy.append(text.slice(i ? starts[i - 1] : 0, start))
+      const mark = document.createElement('span')
+      copy.append(mark)
+      return mark
+    })
+    copy.append(text.slice(starts.at(-1) ?? 0))
+    editor.parentElement?.append(copy)
+    const tops = marks.map((mark) => mark.offsetTop)
+    copy.remove()
+    return tops
   }
 
   // A new note opens ready to type.
@@ -145,25 +228,6 @@
       })
     }
   })
-
-  /** Put the caret at the start of a section in the editor, scrolled into view. */
-  function placeCaret(section: number | undefined) {
-    if (!editor) return
-    const at = section ? offsetOf(section) : 0
-    editor.focus()
-    editor.setSelectionRange(at, at)
-    // Browsers scroll a focused textarea to its caret only on blur and focus again.
-    editor.blur()
-    editor.focus()
-  }
-
-  /** Where a section starts in the note's text. */
-  function offsetOf(section: number): number {
-    const target = sections[section - 1]
-    if (!target) return 0
-    const found = text.indexOf(target.text)
-    return found === -1 ? 0 : found
-  }
 
   /** The section at the top of the view (as a section number), when reading. */
   function currentSection(): number | undefined {
@@ -267,7 +331,6 @@
       bind:this={editor}
       class="editor"
       value={text}
-      spellcheck="true"
       aria-label={`Edit ${workspace.docName(docId)}`}
       placeholder={'# Title\n\nWrite in Markdown, with maths in $…$ or $$…$$.'}
       oninput={(e) => typed(e.currentTarget.value)}
