@@ -230,6 +230,18 @@ for its angles, a wave whose frequency they set). Keep it simple, with labelled 
 what it can't draw, save a matplotlib PNG at the top level of $OUTPUT_DIR; it appears where you \
 made it."""
 
+# What only applies when answers can run code (API mode; see llm/).
+RUNNING_CODE = SYSTEM_PROMPT[
+    SYSTEM_PROMPT.index("\n\nRunning code:") : SYSTEM_PROMPT.index("\n\nFigures:")
+]
+MATPLOTLIB = SYSTEM_PROMPT[SYSTEM_PROMPT.index(" Only for what it can't draw") :]
+
+
+def without_code(prompt: str) -> str:
+    """The instructions for a way in that runs no code: no sandbox, figures only as visuals."""
+    return prompt.replace(RUNNING_CODE, "").replace(MATPLOTLIB, "")
+
+
 # The step shown when an edit to a note could not be made (the model is told why and may retry).
 NOTE_FAILED = "Could not write the note"
 
@@ -750,6 +762,8 @@ async def stream_answer(
     current = aliases.get(newest.doc_id or "") if newest else None
     documents = catalogue(list(toolbox.docs.values()))
     system = request_system(request, documents, earlier_work=earlier_work)
+    if not llm.code_execution:
+        system[0] = {**system[0], "text": without_code(system[0]["text"])}
     messages: list[Any] = build_messages(request, aliases)
     topic_map = map_block(list(toolbox.docs.values()), current)
     if messages and messages[-1]["role"] == "user":
