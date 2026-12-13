@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Dialog from './Dialog.svelte'
   import { askConfirm } from './ask'
   import CardEditor from './CardEditor.svelte'
   import type { Pick } from './context'
@@ -63,15 +64,8 @@
       .catch(() => {})
   })
 
-  let card = $state<HTMLElement>()
-  const returnTo = document.activeElement as HTMLElement | null
-  $effect(() => {
-    card?.querySelector<HTMLElement>('input, button.primary')?.focus()
-    return () => {
-      controller?.abort()
-      returnTo?.focus?.()
-    }
-  })
+  // A request still running stops when the dialog closes.
+  $effect(() => () => controller?.abort())
 
   const selection = $derived(source.kind === 'pick' ? source.context.selection?.trim() : undefined)
   const upgrades = $derived([
@@ -157,14 +151,6 @@
     onclose()
   }
 
-  function onkeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      close()
-    }
-  }
-
   function reveal(candidate: Candidate) {
     const doc = candidate.source?.doc_id && workspace.docOfServerId(topicId, candidate.source.doc_id)
     const page = candidate.source?.pages[0]
@@ -183,224 +169,177 @@
   const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 </script>
 
-<!-- Pressing the dimmed backdrop closes it, like Escape; the × does the same by keyboard. -->
-<div class="backdrop flashcard-dialog" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && close()} {onkeydown}>
-  <div bind:this={card} class="card" class:wide={step === 'preview'} role="dialog" aria-modal="true" aria-labelledby="flashcards-title">
-    <header>
-      <div>
-        <h2 id="flashcards-title">Make flashcards</h2>
-        <p class="sub">
-          {topic?.name ?? 'Topic'}{#if deckSize !== undefined}{' · '}{plural(deckSize, 'card')} in its deck{/if}
-        </p>
-      </div>
-      <button type="button" class="chrome-button close" aria-label="Close Make flashcards" onclick={close}>×</button>
-    </header>
+<Dialog title="Make flashcards" closeLabel="Close Make flashcards" onclose={close} focus="input, button.primary" width={step === 'preview' ? '44rem' : '32rem'}>
+  {#snippet subtitle()}{topic?.name ?? 'Topic'}{#if deckSize !== undefined}{' · '}{plural(deckSize, 'card')} in its deck{/if}{/snippet}
 
-    {#if step === 'setup'}
-      <div class="field">
-        <span class="label">From</span>
-        <span class="about">{about}</span>
-        {#if selection}<blockquote>{selection.length > 280 ? `${selection.slice(0, 280)}…` : selection}</blockquote>{/if}
-      </div>
+  {#if step === 'setup'}
+    <div class="field">
+      <span class="label">From</span>
+      <span class="about">{about}</span>
+      {#if selection}<blockquote>{selection.length > 280 ? `${selection.slice(0, 280)}…` : selection}</blockquote>{/if}
+    </div>
 
-      <label class="field">
-        <span class="label">Focus <span class="optional">(optional)</span></span>
-        <input type="text" bind:value={focus} placeholder="Like “the conditions of the theorem” or “the definitions”" />
-      </label>
+    <label class="field">
+      <span class="label">Focus <span class="optional">(optional)</span></span>
+      <input type="text" bind:value={focus} placeholder="Like “the conditions of the theorem” or “the definitions”" />
+    </label>
 
-      <label class="field count">
-        <span class="label">How many cards</span>
-        <input type="number" min="1" max={MAX_CARDS} bind:value={options.count} onchange={() => (options.count = clampCount(options.count))} />
-      </label>
+    <label class="field count">
+      <span class="label">How many cards</span>
+      <input type="number" min="1" max={MAX_CARDS} bind:value={options.count} onchange={() => (options.count = clampCount(options.count))} />
+    </label>
 
-      <fieldset class="field">
-        <legend class="label">Card types</legend>
-        {#each CARD_TYPES as type (type.id)}
-          <label class="check">
-            <input type="checkbox" checked={options.types.includes(type.id)} onchange={(e) => toggleType(type.id, e.currentTarget.checked)} />
-            <span>{type.name}</span>
-            <span class="hint">{type.hint}</span>
-          </label>
-        {/each}
-        {#if !options.types.length}<span class="problem">Pick at least one type.</span>{/if}
-      </fieldset>
-
-      <fieldset class="field">
-        <legend class="label">When a new card asks the reverse of a card in the deck</legend>
+    <fieldset class="field">
+      <legend class="label">Card types</legend>
+      {#each CARD_TYPES as type (type.id)}
         <label class="check">
-          <input type="radio" name="reverse" value="upgrade" bind:group={options.reverse} />
-          <span>Automatically upgrade existing cards to Basic and reversed</span>
+          <input type="checkbox" checked={options.types.includes(type.id)} onchange={(e) => toggleType(type.id, e.currentTarget.checked)} />
+          <span>{type.name}</span>
+          <span class="hint">{type.hint}</span>
         </label>
-        <label class="check">
-          <input type="radio" name="reverse" value="discard" bind:group={options.reverse} />
-          <span>Discard reverse</span>
-        </label>
-      </fieldset>
+      {/each}
+      {#if !options.types.length}<span class="problem">Pick at least one type.</span>{/if}
+    </fieldset>
 
-      <p class="notice">Dedup currently only supports English: in other languages it may miss duplicates, or flag cards that aren't.</p>
+    <fieldset class="field">
+      <legend class="label">When a new card asks the reverse of a card in the deck</legend>
+      <label class="check">
+        <input type="radio" name="reverse" value="upgrade" bind:group={options.reverse} />
+        <span>Automatically upgrade existing cards to Basic and reversed</span>
+      </label>
+      <label class="check">
+        <input type="radio" name="reverse" value="discard" bind:group={options.reverse} />
+        <span>Discard reverse</span>
+      </label>
+    </fieldset>
 
-      {#if error}<p class="problem" role="alert">{error}</p>{/if}
+    <p class="notice">Dedup currently only supports English: in other languages it may miss duplicates, or flag cards that aren't.</p>
 
-      <footer>
-        <div class="pickers">
-          <Dropdown label="Model" value={options.model} options={modelOptions} onchange={(v) => (options.model = v)} />
-          <Dropdown label="Effort" value={options.effort} options={effortOptions} onchange={(v) => (options.effort = v)} />
-        </div>
-        <button type="button" class="primary" disabled={!options.types.length} onclick={make}>
-          Make {plural(clampCount(options.count), 'card')}
-        </button>
-      </footer>
-    {:else if step === 'writing'}
-      <div class="writing" aria-live="polite">
-        <p class="busy">Writing {plural(clampCount(options.count), 'card')}…</p>
-        {#if steps.length}
-          <ul class="steps">{#each steps as text, i (i)}<li>{stepLabel(text, i === steps.length - 1)}</li>{/each}</ul>
-        {/if}
+    {#if error}<p class="problem" role="alert">{error}</p>{/if}
+
+    <footer>
+      <div class="pickers">
+        <Dropdown label="Model" value={options.model} options={modelOptions} onchange={(v) => (options.model = v)} />
+        <Dropdown label="Effort" value={options.effort} options={effortOptions} onchange={(v) => (options.effort = v)} />
       </div>
-      <footer>
-        <span></span>
-        <button type="button" class="secondary" onclick={cancel}>Cancel</button>
-      </footer>
-    {:else if step === 'preview'}
-      {#if !checkedByMeaning}
-        <p class="notice">
-          Duplicates were only checked by wording: the local embedding model isn't installed or hasn't loaded yet.
-        </p>
+      <button type="button" class="primary" disabled={!options.types.length} onclick={make}>
+        Make {plural(clampCount(options.count), 'card')}
+      </button>
+    </footer>
+  {:else if step === 'writing'}
+    <div class="writing" aria-live="polite">
+      <p class="busy">Writing {plural(clampCount(options.count), 'card')}…</p>
+      {#if steps.length}
+        <ul class="steps">{#each steps as text, i (i)}<li>{stepLabel(text, i === steps.length - 1)}</li>{/each}</ul>
       {/if}
-      {#if cards.length}
-        <ol class="previews">
-          {#each cards as candidate, i (candidate.key)}
-            {@const sourceDoc = candidate.source?.doc_id && workspace.docOfServerId(topicId, candidate.source.doc_id)}
-            {@const label = sourceLabel(candidate.source, sourceDoc ? workspace.docName(sourceDoc) : undefined)}
-            <li class="preview">
-              <CardEditor bind:card={cards[i]} types={CARD_TYPES.map((t) => t.id)} />
-              <div class="meta">
-                {#if label}
-                  <button type="button" class="link" onclick={() => reveal(candidate)}>{label}</button>
+    </div>
+    <footer>
+      <span></span>
+      <button type="button" class="secondary" onclick={cancel}>Cancel</button>
+    </footer>
+  {:else if step === 'preview'}
+    {#if !checkedByMeaning}
+      <p class="notice">
+        Duplicates were only checked by wording: the local embedding model isn't installed or hasn't loaded yet.
+      </p>
+    {/if}
+    {#if cards.length}
+      <ol class="previews">
+        {#each cards as candidate, i (candidate.key)}
+          {@const sourceDoc = candidate.source?.doc_id && workspace.docOfServerId(topicId, candidate.source.doc_id)}
+          {@const label = sourceLabel(candidate.source, sourceDoc ? workspace.docName(sourceDoc) : undefined)}
+          <li class="preview">
+            <CardEditor bind:card={cards[i]} types={CARD_TYPES.map((t) => t.id)} />
+            <div class="meta">
+              {#if label}
+                <button type="button" class="link" onclick={() => reveal(candidate)}>{label}</button>
+              {/if}
+              {#if candidate.similar}
+                <span class="warning" title={candidate.similar.front}>
+                  Might repeat a card {matchWhere(candidate.similar)}; it couldn't be checked.
+                </span>
+              {/if}
+              {#if problems[i]}<span class="problem">{problems[i]}</span>{/if}
+            </div>
+            <button
+              type="button"
+              class="chrome-button remove"
+              aria-label="Leave this card out"
+              onclick={() => cards.splice(i, 1)}>×</button
+            >
+          </li>
+        {/each}
+      </ol>
+    {:else}
+      <p class="empty">Every card the model wrote repeats one you have. Bring one back below, or close and try another focus.</p>
+    {/if}
+
+    {#if filtered.length}
+      <details class="tray">
+        <summary>
+          {plural(filtered.length, 'card')} left out as duplicates{#if upgrades.length}{' · '}{plural(upgrades.length, 'card')} in
+            the deck will go both ways{/if}
+        </summary>
+        <ul>
+          {#each filtered as entry (entry.key)}
+            <li class="left-out">
+              <div class="pair">
+                <div class="new-card">
+                  <span class="tag">{typeName(entry.type)}</span>
+                  <div class="mini">{@html cardHtml(entry.front)}</div>
+                </div>
+                {#if entry.match}
+                  <div class="matched">
+                    <span class="why">{leftOutWhy(entry)}</span>
+                    <div class="mini">{@html cardHtml(entry.match.front)}</div>
+                    <span class="where">{typeName(entry.match.type)}, {matchWhere(entry.match)}</span>
+                  </div>
                 {/if}
-                {#if candidate.similar}
-                  <span class="warning" title={candidate.similar.front}>
-                    Might repeat a card {matchWhere(candidate.similar)}; it couldn't be checked.
-                  </span>
-                {/if}
-                {#if problems[i]}<span class="problem">{problems[i]}</span>{/if}
               </div>
-              <button
-                type="button"
-                class="chrome-button remove"
-                aria-label="Leave this card out"
-                onclick={() => cards.splice(i, 1)}>×</button
-              >
+              <div class="actions">
+                {#if entry.status === 'reverse' && entry.match?.existing}
+                  <label class="check small">
+                    <input type="checkbox" bind:checked={entry.upgrade} />
+                    <span>Make that card Basic and reversed</span>
+                  </label>
+                {/if}
+                <button type="button" class="link" onclick={() => bringBack(entry)}>Bring back</button>
+              </div>
             </li>
           {/each}
-        </ol>
-      {:else}
-        <p class="empty">Every card the model wrote repeats one you have. Bring one back below, or close and try another focus.</p>
-      {/if}
-
-      {#if filtered.length}
-        <details class="tray">
-          <summary>
-            {plural(filtered.length, 'card')} left out as duplicates{#if upgrades.length}{' · '}{plural(upgrades.length, 'card')} in
-              the deck will go both ways{/if}
-          </summary>
-          <ul>
-            {#each filtered as entry (entry.key)}
-              <li class="left-out">
-                <div class="pair">
-                  <div class="new-card">
-                    <span class="tag">{typeName(entry.type)}</span>
-                    <div class="mini">{@html cardHtml(entry.front)}</div>
-                  </div>
-                  {#if entry.match}
-                    <div class="matched">
-                      <span class="why">{leftOutWhy(entry)}</span>
-                      <div class="mini">{@html cardHtml(entry.match.front)}</div>
-                      <span class="where">{typeName(entry.match.type)}, {matchWhere(entry.match)}</span>
-                    </div>
-                  {/if}
-                </div>
-                <div class="actions">
-                  {#if entry.status === 'reverse' && entry.match?.existing}
-                    <label class="check small">
-                      <input type="checkbox" bind:checked={entry.upgrade} />
-                      <span>Make that card Basic and reversed</span>
-                    </label>
-                  {/if}
-                  <button type="button" class="link" onclick={() => bringBack(entry)}>Bring back</button>
-                </div>
-              </li>
-            {/each}
-          </ul>
-        </details>
-      {/if}
-
-      {#if error}<p class="problem" role="alert">{error}</p>{/if}
-
-      <footer>
-        <button type="button" class="secondary" onclick={() => (step = 'setup')}>Back</button>
-        <button type="button" class="primary" disabled={(!cards.length && !upgrades.length) || problems.some(Boolean) || saving} onclick={add}>
-          {cards.length || !upgrades.length ? `Add ${plural(cards.length, 'card')} to deck` : `Upgrade ${plural(upgrades.length, 'card')}`}
-        </button>
-      </footer>
-    {:else}
-      <p class="done">
-        {#if added.cards}Added {plural(added.cards, 'card')} to the deck.{/if}
-        {#if added.upgraded}{plural(added.upgraded, 'card')} in it now {added.upgraded === 1 ? 'goes' : 'go'} both ways.{/if}
-        Export the deck for Anki from Flashcards in the topic's ⋮ menu.
-      </p>
-      <footer>
-        <button type="button" class="secondary" onclick={() => onopendeck?.()}>Open the deck</button>
-        <button type="button" class="primary" onclick={onclose}>Done</button>
-      </footer>
+        </ul>
+      </details>
     {/if}
-  </div>
-</div>
+
+    {#if error}<p class="problem" role="alert">{error}</p>{/if}
+
+    <footer>
+      <button type="button" class="secondary" onclick={() => (step = 'setup')}>Back</button>
+      <button type="button" class="primary" disabled={(!cards.length && !upgrades.length) || problems.some(Boolean) || saving} onclick={add}>
+        {cards.length || !upgrades.length ? `Add ${plural(cards.length, 'card')} to deck` : `Upgrade ${plural(upgrades.length, 'card')}`}
+      </button>
+    </footer>
+  {:else}
+    <p class="done">
+      {#if added.cards}Added {plural(added.cards, 'card')} to the deck.{/if}
+      {#if added.upgraded}{plural(added.upgraded, 'card')} in it now {added.upgraded === 1 ? 'goes' : 'go'} both ways.{/if}
+      Export the deck for Anki from Flashcards in the topic's ⋮ menu.
+    </p>
+    <footer>
+      <button type="button" class="secondary" onclick={() => onopendeck?.()}>Open the deck</button>
+      <button type="button" class="primary" onclick={onclose}>Done</button>
+    </footer>
+  {/if}
+</Dialog>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 100;
-    display: grid;
-    place-items: center;
-    padding: 1rem;
-    background: rgb(0 0 0 / 0.35);
-  }
-  .card {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-    width: min(32rem, 100%);
-    max-height: 100%;
-    box-sizing: border-box;
-    overflow-y: auto;
-    padding: 1rem 1.25rem 1.25rem;
-    border: 1px solid var(--border);
-    border-radius: 0.75rem;
-    background: var(--surface);
-    box-shadow: 0 16px 48px rgb(0 0 0 / 0.3);
-  }
-  .card.wide {
-    width: min(44rem, 100%);
-  }
-  header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-  }
-  h2 {
-    margin: 0;
-    font-size: 1.1rem;
-  }
-  .sub {
-    margin: 0.125rem 0 0;
-    font-size: 0.85rem;
-    color: var(--muted);
-  }
-  .close {
-    font-size: 1.25rem;
-  }
+
+
+
+
+
+
+
   .field {
     display: flex;
     flex-direction: column;
@@ -573,17 +512,6 @@
     gap: 0.25rem 0.75rem;
     padding-left: 6rem;
     font-size: 0.8rem;
-  }
-  .link {
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--accent);
-    font: inherit;
-    cursor: pointer;
-  }
-  .link:hover {
-    text-decoration: underline;
   }
   .empty,
   .done {

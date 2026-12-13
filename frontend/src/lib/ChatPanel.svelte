@@ -4,10 +4,11 @@
   import { clampWidth, DEFAULT_WIDTH, MIN_WIDTH, readWidth, WIDTH_KEY } from './chatWidth'
   import { contextLabel, type PageContext, type Pick } from './context'
   import Dropdown from './Dropdown.svelte'
-  import { BOOK_ICON, type CitableDocs, type Cite, citeLabel, renderMarkdown, renderMaths, selectedMarkdown, splitVisuals } from './markdown'
+  import { type CitableDocs, type Cite, renderMarkdown, renderMaths, selectedMarkdown, splitVisuals } from './markdown'
   import { fetchIndexSections, type IndexSection } from './api'
   import { CardHover } from './cardHover.svelte'
   import CitationCard from './CitationCard.svelte'
+  import MessageSteps from './MessageSteps.svelte'
   import NoteEdits from './NoteEdits.svelte'
   import { FLASHCARD_ICON } from './flashcards'
   import { EFFORTS, MODELS } from './models'
@@ -22,7 +23,7 @@
   import ImagePreview from './ImagePreview.svelte'
   import Visual from './Visual.svelte'
   import { newId } from './saving'
-  import { CODE_STEP, ongoing, sourceStep, stepLabel } from './steps'
+  import { ongoing } from './steps'
   import { type Chat, type ChatMessage, chatOf, chatTitle, type Topic, type Workspace } from './workspace.svelte'
 
   type Props = {
@@ -525,7 +526,7 @@
             {#if message.role === 'assistant' && message.thinking}
               <!-- The API's summary of the model's thinking, folded away; it never sends the thinking itself. -->
               {@const live = message.status === 'streaming' && !message.text}
-              <details class="thought">
+              <details class="thought fold">
                 <summary>
                   <span class:thinking={live}>{live ? 'Thinking…' : thoughtFor(message.thinkingSeconds)}</span>
                   <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
@@ -533,44 +534,7 @@
                 <div class="thought-text markdown">{@html renderMarkdown(message.thinking)}</div>
               </details>
             {/if}
-            {#if message.steps?.length}
-              <ul class="steps" aria-label="Looked up">
-                {#each message.steps as step, i (i)}
-                  {@const running = message.status === 'streaming' && i === message.steps.length - 1}
-                  {@const source = sourceStep(step, docNames)}
-                  {#if source}
-                    {@const id = topic.docIds.find((d) => workspace.docs[d]?.name === source.doc)}
-                    <li>
-                      {source.verb} <span class="inline-maths">{@html renderMaths(id ? workspace.docName(id) : source.doc, { inline: true })}</span
-                      >{#if source.cites?.[0]?.heading}, § <span class="inline-maths">{@html renderMaths(source.cites[0].heading, { inline: true })}</span
-                        >{source.more ?? ''}{/if}{#if source.cites?.length}<button
-                          type="button"
-                          class="citation cite-icon"
-                          data-doc={source.doc}
-                          data-page={source.cites[0].page}
-                          data-cites={JSON.stringify(source.cites)}
-                          aria-label={source.cites.map((c) => citeLabel(c, id ? workspace.docName(id) : undefined)).join('; ')}>{@html BOOK_ICON}</button
-                        >{/if}
-                    </li>
-                  {:else if step === CODE_STEP}
-                    <!-- The code the model ran here and what it printed, folded away. -->
-                    {@const run = message.runs?.[message.steps.slice(0, i).filter((s) => s === CODE_STEP).length]}
-                    <li class="code-step">
-                      <details>
-                        <summary>
-                          <span class:thinking={running}>{stepLabel(step, running)}</span>
-                          <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
-                        </summary>
-                        {#each run?.code ?? [] as code, k (k)}<pre class="code">{code}</pre>{/each}
-                        {#if run?.output.length}<pre class="code output">{run.output.join('\n')}</pre>{/if}
-                      </details>
-                    </li>
-                  {:else}
-                    <li><span class="inline-maths" class:thinking={running && ongoing(step)}>{@html renderMaths(stepLabel(step, running), { inline: true })}</span></li>
-                  {/if}
-                {/each}
-              </ul>
-            {/if}
+            {#if message.steps?.length}<MessageSteps {workspace} {topic} {message} {docNames} />{/if}
             {#if message.edits?.length}
               <NoteEdits {workspace} topicId={topic.id} messageId={message.id} edits={message.edits} onopen={openEdited} />
             {/if}
@@ -1171,39 +1135,6 @@
     color: var(--muted);
     font-size: 0.8rem;
   }
-  .thought summary {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.2rem;
-    padding: 0.1rem 0.3rem 0.1rem 0;
-    border-radius: var(--radius);
-    list-style: none;
-    cursor: pointer;
-    user-select: none;
-  }
-  .thought summary::-webkit-details-marker {
-    display: none;
-  }
-  .thought summary:hover {
-    color: CanvasText;
-  }
-  .thought summary:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
-  }
-  .thought .chevron {
-    width: 0.75rem;
-    height: 0.75rem;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.8;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-    transition: transform 0.15s;
-  }
-  .thought[open] .chevron {
-    transform: rotate(90deg);
-  }
   .thought-text {
     margin: 0.25rem 0 0.5rem;
     padding-left: 0.6rem;
@@ -1211,73 +1142,6 @@
     line-height: 1.45;
   }
 
-  .steps {
-    margin: 0 0 0.375rem;
-    padding: 0;
-    list-style: none;
-    color: var(--muted);
-    font-size: 0.8rem;
-  }
-  .steps li::before {
-    content: '↳ ';
-  }
-  /* A code run is a fold like "Thought for 4s", so it lines up with it rather than with lookups. */
-  .steps .code-step::before {
-    content: none;
-  }
-  .code-step details {
-    min-width: 0;
-    flex: 1;
-  }
-  .code-step summary {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.2rem;
-    padding: 0.1rem 0.3rem 0.1rem 0;
-    border-radius: var(--radius);
-    list-style: none;
-    cursor: pointer;
-    user-select: none;
-  }
-  .code-step summary::-webkit-details-marker {
-    display: none;
-  }
-  .code-step summary:hover {
-    color: CanvasText;
-  }
-  .code-step summary:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
-  }
-  .code-step .chevron {
-    width: 0.75rem;
-    height: 0.75rem;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.8;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-    transition: transform 0.15s;
-  }
-  .code-step details[open] .chevron {
-    transform: rotate(90deg);
-  }
-  .code-step .code {
-    max-height: 16rem;
-    overflow: auto;
-    margin: 0.375rem 0;
-    padding: 0.5rem 0.625rem;
-    border-radius: 6px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: CanvasText;
-    font-size: 0.75rem;
-    line-height: 1.45;
-    white-space: pre;
-  }
-  .code-step .code.output {
-    color: var(--muted);
-  }
   /* Plots the model drew, in the answer where it made them; a click shows one at full size. */
   .markdown :global(img.plot) {
     display: block;
@@ -1406,19 +1270,10 @@
     stroke-linejoin: round;
   }
   .branch-divider .link {
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--accent);
-    font: inherit;
-    cursor: pointer;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .branch-divider .link:hover {
-    text-decoration: underline;
   }
 
   /* Floats just above the selected text. */
@@ -1464,14 +1319,6 @@
     border-color: transparent;
     box-shadow: none;
   }
-  .thinking {
-    color: var(--muted);
-    background: linear-gradient(90deg, var(--muted) 35%, CanvasText 50%, var(--muted) 65%) 0 0 / 300% 100%;
-    background-clip: text;
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    animation: shimmer 1.6s linear infinite;
-  }
   .markdown :global(.fresh) {
     animation: fade-in 400ms ease-out both;
   }
@@ -1480,21 +1327,9 @@
       opacity: 0;
     }
   }
-  @keyframes shimmer {
-    from {
-      background-position: 100% 0;
-    }
-    to {
-      background-position: 0 0;
-    }
-  }
   @media (prefers-reduced-motion: reduce) {
     .markdown :global(.fresh) {
       animation: none;
-    }
-    .thinking {
-      animation: none;
-      -webkit-text-fill-color: currentColor;
     }
   }
 

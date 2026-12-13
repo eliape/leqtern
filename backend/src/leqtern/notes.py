@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import shutil
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -126,6 +127,9 @@ class Notes:
         self.root = root
         # When each note was made in this run, so one just made isn't deleted before it is saved.
         self.added_at: dict[str, float] = {}
+        # Held while a note is changed: the reader's saves and the chat's edits run on different
+        # threads, and each checks the revision before it writes.
+        self._lock = threading.RLock()
 
     def folder(self, note_id: str) -> Path:
         return self.root / note_id
@@ -154,30 +158,32 @@ class Notes:
         Replace a note's text. With `base`, only if the note is still at that revision. With
         `keep`, the text it replaces is kept as a version, to undo the change with.
         """
-        note = self.get(note_id)
-        if note is None:
-            raise KeyError(note_id)
-        if base is not None and base != note.revision:
-            raise NoteConflict(note_id)
-        if keep:
-            self._keep(note)
-        revision = note.revision + 1
-        _write(self.folder(note_id) / "note.md", text)
-        self._set_revision(note_id, revision)
-        return Note(note_id, text, revision)
+        with self._lock:
+            note = self.get(note_id)
+            if note is None:
+                raise KeyError(note_id)
+            if base is not None and base != note.revision:
+                raise NoteConflict(note_id)
+            if keep:
+                self._keep(note)
+            revision = note.revision + 1
+            _write(self.folder(note_id) / "note.md", text)
+            self._set_revision(note_id, revision)
+            return Note(note_id, text, revision)
 
     def undo(self, note_id: str, revision: int) -> Note:
         """
         Put a note back as it was before the change that made `revision`, if nothing changed
         it since.
         """
-        note = self.get(note_id)
-        if note is None:
-            raise KeyError(note_id)
-        before = self.folder(note_id) / "history" / f"{revision - 1}.md"
-        if note.revision != revision or not before.is_file():
-            raise NoteConflict(note_id)
-        return self.save(note_id, before.read_text(encoding="utf-8"), base=revision)
+        with self._lock:
+            note = self.get(note_id)
+            if note is None:
+                raise KeyError(note_id)
+            before = self.folder(note_id) / "history" / f"{revision - 1}.md"
+            if note.revision != revision or not before.is_file():
+                raise NoteConflict(note_id)
+            return self.save(note_id, before.read_text(encoding="utf-8"), base=revision)
 
     def remove(self, note_id: str) -> bool:
         if not is_note_id(note_id) or not self.folder(note_id).is_dir():

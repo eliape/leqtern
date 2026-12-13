@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { renderMaths } from './markdown'
   import { askConfirm } from './ask'
   import { tick } from 'svelte'
   import { chatOf, chatTitle, discussions, type Topic, type Workspace } from './workspace.svelte'
@@ -93,7 +94,7 @@
   {#if !listed.length}
     <!-- Nothing to switch to: just the title, without the arrow. -->
     <h2 class="trigger static">
-      <span class="title" class:empty={!current.messages.length}>{chatTitle(current)}</span>
+      <span class="title" class:empty={!current.messages.length}><span class="inline-maths">{@html renderMaths(chatTitle(current), { inline: true })}</span></span>
     </h2>
   {:else}
   <!-- The title and the arrow are one button. -->
@@ -112,7 +113,7 @@
       }
     }}
   >
-    <span class="title" class:empty={!current.messages.length}>{chatTitle(current)}</span>
+    <span class="title" class:empty={!current.messages.length}><span class="inline-maths">{@html renderMaths(chatTitle(current), { inline: true })}</span></span>
     <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
   </button>
   {/if}
@@ -128,7 +129,7 @@
             aria-checked={chat.id === current.id}
             onclick={() => pick(chat.id)}
           >
-            <span class="title">{chatTitle(chat)}</span>
+            <span class="title"><span class="inline-maths">{@html renderMaths(chatTitle(chat), { inline: true })}</span></span>
             {#if workspace.isChatAnswering(chat)}<span class="busy" aria-label="answering"></span>{/if}
           </button>
           <!-- Out of the arrow-key order; Delete on a focused discussion does the same. -->

@@ -5,6 +5,9 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Leqtern</title>
+    <!-- Frames (the chat bot's visuals) may show only what the app gives them: a visual's code
+         can't load another address in its frame, carrying what it was shown with it. -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src 'self'" />
     <script>
       // The theme picked in Settings (see src/lib/theme.ts), set before anything is drawn.
       try {

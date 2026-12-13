@@ -204,16 +204,7 @@
   .type {
     color: var(--muted);
   }
-  .link {
-    padding: 0;
-    border: none;
-    background: none;
+  .link:not(:hover) {
     color: var(--muted);
-    font: inherit;
-    cursor: pointer;
-  }
-  .link:hover {
-    color: var(--accent);
-    text-decoration: underline;
   }
 </style>

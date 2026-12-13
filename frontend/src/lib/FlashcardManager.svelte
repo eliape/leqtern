@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Dialog from './Dialog.svelte'
   import { askConfirm } from './ask'
   import CardEditor from './CardEditor.svelte'
   import type { Pick } from './context'
@@ -46,12 +47,6 @@
       .catch((e: unknown) => (error = e instanceof Error ? e.message : String(e)))
   })
 
-  let card = $state<HTMLElement>()
-  const returnTo = document.activeElement as HTMLElement | null
-  $effect(() => {
-    card?.querySelector<HTMLElement>('input')?.focus()
-    return () => returnTo?.focus?.()
-  })
 
   /** Newest first, narrowed to the cards with every word searched for. */
   const shown = $derived.by(() => {
@@ -130,12 +125,10 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
-    if (event.key !== 'Escape') return
-    event.preventDefault()
-    event.stopPropagation()
     // Escape first leaves an edit, then closes.
-    if (editingId) editingId = draft = undefined
-    else onclose()
+    if (event.key !== 'Escape' || !editingId) return false
+    editingId = draft = undefined
+    return true
   }
 
   const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
@@ -148,140 +141,95 @@
   }
 </script>
 
-<!-- Pressing the dimmed backdrop closes it, like Escape; the × does the same by keyboard. -->
-<div class="backdrop flashcard-manager" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && onclose()} {onkeydown}>
-  <div bind:this={card} class="card" role="dialog" aria-modal="true" aria-labelledby="flashcard-manager-title">
-    <header>
-      <div>
-        <h2 id="flashcard-manager-title">Flashcards</h2>
-        <p class="sub">
-          {topic.name}{#if deck}{' · '}{plural(deck.cards.length, 'card')}{#if changesLine(deck)}{' · '}{changesLine(deck)}{/if}{/if}
-        </p>
-      </div>
-      <button type="button" class="chrome-button close" aria-label="Close Flashcards" onclick={onclose}>×</button>
-    </header>
+<Dialog title="Flashcards" closeLabel="Close Flashcards" {onclose} focus="input" height="44rem" {onkeydown}>
+  {#snippet subtitle()}{topic.name}{#if deck}{' · '}{plural(deck.cards.length, 'card')}{#if changesLine(deck)}{' · '}{changesLine(deck)}{/if}{/if}{/snippet}
 
-    <div class="bar">
-      <input type="search" bind:value={query} placeholder="Search cards" aria-label="Search cards" />
-      <button type="button" class="primary" disabled={!deck?.cards.length || busy} onclick={exportForAnki}>Export for Anki</button>
-    </div>
-
-    {#if exported}
-      <div class="notice" role="status">
-        <p>
-          Saved {exported.filename}. In Anki, choose File › Import and pick it: cards you already have are updated and keep
-          their reviews, and new ones are added.
-        </p>
-        {#if exported.deleted.length}
-          <p>Anki keeps cards deleted here, so delete {exported.deleted.length === 1 ? 'this one' : 'these'} there too:</p>
-          <ul>{#each exported.deleted as d (d.id)}<li>{d.front}</li>{/each}</ul>
-        {/if}
-      </div>
-    {:else if deck?.deleted.length}
-      <details class="notice">
-        <summary>{plural(deck.deleted.length, 'card')} deleted here {deck.deleted.length === 1 ? 'is' : 'are'} still in Anki</summary>
-        <p>Exporting doesn't delete {deck.deleted.length === 1 ? 'it' : 'them'} there, so delete {deck.deleted.length === 1 ? 'it' : 'them'} in Anki too:</p>
-        <ul>{#each deck.deleted as d (d.id)}<li>{d.front}</li>{/each}</ul>
-      </details>
-    {/if}
-
-    {#if error}<p class="problem" role="alert">{error}</p>{/if}
-
-    {#if !deck}
-      {#if !error}<p class="empty">Loading…</p>{/if}
-    {:else if !deck.cards.length}
-      <p class="empty">
-        No cards yet. Right-click a passage in a PDF and pick Make flashcards, or use the cards icon under an answer in the chat.
-      </p>
-    {:else if !shown.length}
-      <p class="empty">No card has all of those words.</p>
-    {:else}
-      <ul class="cards">
-        {#each shown as c (c.id)}
-          {@const sourceDoc = c.source?.doc_id && workspace.docOfServerId(topic.id, c.source.doc_id)}
-          {@const label = sourceLabel(c.source, sourceDoc ? workspace.docName(sourceDoc) : undefined)}
-          {@const note = status(c)}
-          <li class="row">
-            {#if editingId === c.id && draft}
-              <CardEditor bind:card={draft} types={typesFor(c)} />
-              {#if problem}<p class="problem">{problem}</p>{/if}
-              <div class="edit-actions">
-                <button type="button" class="secondary" onclick={() => (editingId = draft = undefined)}>Cancel</button>
-                <button type="button" class="primary" disabled={!!problem || busy} onclick={save}>Save</button>
-              </div>
-            {:else}
-              {@const names = sideNames(c.type)}
-              <div class="sides">
-                <span class="side-name">{names.front}</span>
-                <div class="rendered">{@html cardHtml(c.front)}</div>
-                {#if c.back.trim()}
-                  <span class="side-name">{names.back}</span>
-                  <div class="rendered">{@html cardHtml(c.back)}</div>
-                {/if}
-                {#if c.extra.trim()}
-                  <span class="side-name">Extra</span>
-                  <div class="rendered">{@html cardHtml(c.extra)}</div>
-                {/if}
-              </div>
-              <div class="meta">
-                <span>{typeName(c.type)}</span>
-                {#if label}
-                  <button type="button" class="link" onclick={() => reveal(c)}>{label}</button>
-                {/if}
-                {#if note}<span class="status">{note}</span>{/if}
-                <span class="spacer"></span>
-                <button type="button" class="link" onclick={() => startEdit(c)}>Edit</button>
-                <button type="button" class="link danger" onclick={() => remove(c)}>Delete</button>
-              </div>
-            {/if}
-          </li>
-        {/each}
-      </ul>
-    {/if}
+  <div class="bar">
+    <input type="search" bind:value={query} placeholder="Search cards" aria-label="Search cards" />
+    <button type="button" class="primary" disabled={!deck?.cards.length || busy} onclick={exportForAnki}>Export for Anki</button>
   </div>
-</div>
+
+  {#if exported}
+    <div class="notice" role="status">
+      <p>
+        Saved {exported.filename}. In Anki, choose File › Import and pick it: cards you already have are updated and keep
+        their reviews, and new ones are added.
+      </p>
+      {#if exported.deleted.length}
+        <p>Anki keeps cards deleted here, so delete {exported.deleted.length === 1 ? 'this one' : 'these'} there too:</p>
+        <ul>{#each exported.deleted as d (d.id)}<li>{d.front}</li>{/each}</ul>
+      {/if}
+    </div>
+  {:else if deck?.deleted.length}
+    <details class="notice">
+      <summary>{plural(deck.deleted.length, 'card')} deleted here {deck.deleted.length === 1 ? 'is' : 'are'} still in Anki</summary>
+      <p>Exporting doesn't delete {deck.deleted.length === 1 ? 'it' : 'them'} there, so delete {deck.deleted.length === 1 ? 'it' : 'them'} in Anki too:</p>
+      <ul>{#each deck.deleted as d (d.id)}<li>{d.front}</li>{/each}</ul>
+    </details>
+  {/if}
+
+  {#if error}<p class="problem" role="alert">{error}</p>{/if}
+
+  {#if !deck}
+    {#if !error}<p class="empty">Loading…</p>{/if}
+  {:else if !deck.cards.length}
+    <p class="empty">
+      No cards yet. Right-click a passage in a PDF and pick Make flashcards, or use the cards icon under an answer in the chat.
+    </p>
+  {:else if !shown.length}
+    <p class="empty">No card has all of those words.</p>
+  {:else}
+    <ul class="cards">
+      {#each shown as c (c.id)}
+        {@const sourceDoc = c.source?.doc_id && workspace.docOfServerId(topic.id, c.source.doc_id)}
+        {@const label = sourceLabel(c.source, sourceDoc ? workspace.docName(sourceDoc) : undefined)}
+        {@const note = status(c)}
+        <li class="row">
+          {#if editingId === c.id && draft}
+            <CardEditor bind:card={draft} types={typesFor(c)} />
+            {#if problem}<p class="problem">{problem}</p>{/if}
+            <div class="edit-actions">
+              <button type="button" class="secondary" onclick={() => (editingId = draft = undefined)}>Cancel</button>
+              <button type="button" class="primary" disabled={!!problem || busy} onclick={save}>Save</button>
+            </div>
+          {:else}
+            {@const names = sideNames(c.type)}
+            <div class="sides">
+              <span class="side-name">{names.front}</span>
+              <div class="rendered">{@html cardHtml(c.front)}</div>
+              {#if c.back.trim()}
+                <span class="side-name">{names.back}</span>
+                <div class="rendered">{@html cardHtml(c.back)}</div>
+              {/if}
+              {#if c.extra.trim()}
+                <span class="side-name">Extra</span>
+                <div class="rendered">{@html cardHtml(c.extra)}</div>
+              {/if}
+            </div>
+            <div class="meta">
+              <span>{typeName(c.type)}</span>
+              {#if label}
+                <button type="button" class="link" onclick={() => reveal(c)}>{label}</button>
+              {/if}
+              {#if note}<span class="status">{note}</span>{/if}
+              <span class="spacer"></span>
+              <button type="button" class="link" onclick={() => startEdit(c)}>Edit</button>
+              <button type="button" class="link danger" onclick={() => remove(c)}>Delete</button>
+            </div>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
+</Dialog>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 100;
-    display: grid;
-    place-items: center;
-    padding: 1rem;
-    background: rgb(0 0 0 / 0.35);
-  }
-  .card {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-    width: min(44rem, 100%);
-    height: min(44rem, 100%);
-    box-sizing: border-box;
-    overflow-y: auto;
-    padding: 1rem 1.25rem 1.25rem;
-    border: 1px solid var(--border);
-    border-radius: 0.75rem;
-    background: var(--surface);
-    box-shadow: 0 16px 48px rgb(0 0 0 / 0.3);
-  }
-  header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-  }
-  h2 {
-    margin: 0;
-    font-size: 1.1rem;
-  }
-  .sub {
-    margin: 0.125rem 0 0;
-    font-size: 0.85rem;
-    color: var(--muted);
-  }
-  .close {
-    font-size: 1.25rem;
-  }
+
+
+
+
+
+
   .bar {
     display: flex;
     gap: 0.75rem;
@@ -438,17 +386,6 @@
   }
   .status {
     font-style: italic;
-  }
-  .link {
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--accent);
-    font: inherit;
-    cursor: pointer;
-  }
-  .link:hover {
-    text-decoration: underline;
   }
   .link.danger {
     color: var(--danger);

@@ -123,20 +123,9 @@
     gap: 0.6rem;
     flex-shrink: 0;
   }
-  .link {
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--accent);
-    font: inherit;
-    cursor: pointer;
-  }
   .name.link {
     color: inherit;
     font-weight: 600;
-  }
-  .link:hover {
-    text-decoration: underline;
   }
   .link:disabled {
     opacity: 0.5;
