@@ -176,7 +176,9 @@ style.textContent = `
   .leq-value { min-width: 2.8em; color: ${theme.muted}; font-variant-numeric: tabular-nums; }
   .leq-slot { display: flex; justify-content: center; }
   .leq-slot + .leq-slot { margin-top: 12px; }
-  .leq-note { margin: 8px 0 0; text-align: center; }
+  #leq-notes { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px; }
+  #leq-notes:empty { display: none; }
+  .leq-note { padding: 6px 12px; text-align: center; background: ${theme.background}; border: 1px solid ${theme.border}; border-radius: 8px; font-variant-numeric: tabular-nums; }
   .leq-scene { position: relative; overflow: hidden; border-radius: 8px; cursor: grab; touch-action: none; }
   .leq-scene:active { cursor: grabbing; }
   .leq-label { color: ${theme.text}; font-size: 13px; pointer-events: none; white-space: nowrap; }
@@ -190,6 +192,10 @@ style.textContent = `
   @media (min-width: 440px) {
     body.leq-right { display: flex; align-items: stretch; }
     body.leq-right #leq-main { flex: 1 1 60%; min-width: 0; }
+    body.leq-notes-right #leq-main { display: flex; align-items: center; gap: 16px; }
+    body.leq-notes-right #leq-output { flex: 1 1 auto; min-width: 0; }
+    body.leq-notes-right #leq-notes { flex: 0 1 auto; max-width: 42%; flex-direction: column; flex-wrap: nowrap; align-items: stretch; margin-top: 0; }
+    body.leq-notes-right .leq-note { text-align: left; }
     body.leq-right #leq-controls { flex: 0 1 auto; max-width: 38%; min-width: 0; }
     body.leq-right .leq-group { align-items: stretch; }
     body.leq-right .leq-buttons:not(.leq-grid) { flex-direction: column; align-items: stretch; }
@@ -207,23 +213,31 @@ document.head.append(style)
 const controlsRow = document.createElement('div')
 controlsRow.id = 'leq-controls'
 const output = document.createElement('div')
+output.id = 'leq-output'
 // Readouts (leq.note) sit under the drawing and above the controls, whenever they are made.
 const notes = document.createElement('div')
+notes.id = 'leq-notes'
 // The drawing and its readouts, beside or above the controls (see layout).
 const main = document.createElement('div')
 main.id = 'leq-main'
 main.append(output, notes)
 document.body.append(main, controlsRow)
 
-/** How wide the drawing may be: the frame's width, less the controls when they sit beside it. */
-const drawWidth = () => Math.max(240, main.clientWidth)
+/** How wide the drawing may be: the frame's width, less the controls or readouts beside it. */
+const drawWidth = () => Math.max(240, output.clientWidth)
+
+type Place = 'bottom' | 'right'
 
 /**
  * Where the controls go: 'bottom' (under the drawing, the default) or 'right' (in a column
- * beside it, for a tall drawing such as a 3D view). A narrow frame always has them below.
+ * beside it, for a tall drawing such as a 3D view). `readouts` places the leq.note boxes the
+ * same way: in a row under the drawing (default) or stacked beside it. A narrow frame always
+ * has both below.
  */
-function layout(where: 'bottom' | 'right' = 'bottom') {
-  document.body.classList.toggle('leq-right', where === 'right')
+function layout(where: Place | { controls?: Place; readouts?: Place } = 'bottom') {
+  const { controls = 'bottom', readouts = 'bottom' } = typeof where === 'string' ? { controls: where } : where
+  document.body.classList.toggle('leq-right', controls === 'right')
+  document.body.classList.toggle('leq-notes-right', readouts === 'right')
   dispatchEvent(new Event('resize'))
 }
 
