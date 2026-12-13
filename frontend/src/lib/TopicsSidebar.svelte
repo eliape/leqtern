@@ -766,7 +766,10 @@
     overflow: hidden;
     margin: 0;
     padding-left: 0.25rem;
-    font-size: 1rem;
+    font-family: var(--wordmark-font);
+    font-size: 1.35rem;
+    font-weight: 400;
+    line-height: 1;
   }
 
   .new {

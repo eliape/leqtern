@@ -48,6 +48,12 @@
   let topic = $derived(workspace.activeTopic)
   /** The topic's open discussion. */
   let chat = $derived(topic && chatOf(topic))
+  // A chat with nothing in it yet shows the wordmark and lifts the composer to 40% from the bottom.
+  let empty = $derived(!!chat && chat.messages.length === 0)
+  let innerHeight = $state(0)
+  let dockHeight = $state(0)
+  // How far up the composer group sits, so its middle is 40% up from the panel's bottom (padding 12px).
+  let lift = $derived(empty ? Math.max(0, 0.4 * innerHeight - 12 - dockHeight / 2) : 0)
   let composer = $state<HTMLTextAreaElement>()
   let log = $state<HTMLElement>()
   let panel = $state<HTMLElement>()
@@ -125,6 +131,7 @@
   // The question box grows with its text (up to its max-height, then it scrolls).
   $effect(() => {
     void topic?.draft
+    void empty
     if (!composer) return
     composer.style.height = 'auto'
     composer.style.height = `${composer.scrollHeight}px`
@@ -461,7 +468,7 @@
     ondblclick={() => setWidth(DEFAULT_WIDTH)}
     onkeydown={onHandleKeydown}
   ></div>
-  <div class="inner">
+  <div class="inner" bind:clientHeight={innerHeight}>
     <div class="top">
       <!-- The open discussion's title, which opens the list of the topic's discussions. -->
       {#if topic}<ChatSwitcher {workspace} {topic} onpick={focus} />{:else}<span class="spacer"></span>{/if}
@@ -636,11 +643,6 @@
               </span>
             </div>
           {/if}
-        {:else}
-          <p class="hint">
-            Ask about anything in {topic.name}. Every PDF in this topic is part of the context, and the chat stays here
-            when you switch tabs.
-          </p>
         {/each}
       </div>
 
@@ -661,6 +663,10 @@
         </button>
       {/if}
 
+      <!-- The composer group: the box and the row of menus below it. In an empty chat it sits higher with
+           the wordmark above it, and slides down into place when the first question is sent. -->
+      <div class="dock" class:empty style:transform={lift ? `translateY(${-lift}px)` : undefined} bind:offsetHeight={dockHeight}>
+      <p class="wordmark" aria-hidden={!empty}>Leqtern</p>
       {#if indexingCount}
         <p class="indexing" role="status">
           Indexing {indexingCount === 1 ? '1 PDF' : `${indexingCount} PDFs`}. You can already ask about the open page;
@@ -788,6 +794,7 @@
             plain
           />
         </div>
+      </div>
       </div>
     {:else}
       <p class="hint">Open a PDF to start a chat about it.</p>
@@ -1446,6 +1453,43 @@
   }
   .remove:hover {
     background: var(--hover);
+  }
+
+  .dock {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .wordmark {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    margin: 0 0 1.75rem;
+    text-align: center;
+    font-family: var(--wordmark-font);
+    font-size: 3.25rem;
+    line-height: 1;
+    letter-spacing: 0.01em;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.25s;
+  }
+  .dock.empty .wordmark {
+    opacity: 1;
+    transition-delay: 0.1s;
+  }
+  /* Two lines tall while the chat is empty; the send arrow sits on the second. */
+  .dock.empty textarea {
+    min-height: calc(2.8em + 0.8rem);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dock,
+    .wordmark {
+      transition: none;
+    }
   }
 
   .hint {
