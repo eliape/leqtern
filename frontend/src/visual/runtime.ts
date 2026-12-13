@@ -90,12 +90,58 @@ function texHtml(text: string): string {
     .join('')
 }
 
+// Everything inside a visual is set in KaTeX's font, so it reads like the maths around it.
+const MATH_FONT = "KaTeX_Main, 'Latin Modern Roman', 'Times New Roman', serif"
+
+/**
+ * Typeset the $maths$ in a chart's text. SVG text can't hold KaTeX, so each such label is hidden
+ * and the typeset maths laid over it, lined up the same way; legends and other HTML get it
+ * in place. Runs once the chart is on the page, where its text can be measured.
+ */
+function typeset(root: Element) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const found: Text[] = []
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const inside = node.parentElement
+    if (inside && !inside.closest('svg, .katex, .leq-tex') && /\$[^$]+\$/.test(node.data)) found.push(node as Text)
+  }
+  for (const node of found) {
+    const span = document.createElement('span')
+    span.innerHTML = texHtml(node.data)
+    node.replaceWith(span)
+  }
+  const box = root.closest('.leq-chart') ?? root.querySelector('.leq-chart')
+  if (!box) return
+  box.querySelectorAll(':scope > .leq-tex').forEach((old) => old.remove())
+  const frame = box.getBoundingClientRect()
+  for (const text of box.querySelectorAll('svg text')) {
+    const source = text.textContent ?? ''
+    if (!/\$[^$]+\$/.test(source)) continue
+    const style = getComputedStyle(text)
+    const rect = text.getBoundingClientRect()
+    const anchor = style.textAnchor
+    const turned = /rotate/.test(text.getAttribute('transform') ?? '') || rect.height > rect.width * 2
+    const tex = document.createElement('div')
+    tex.className = 'leq-tex'
+    tex.innerHTML = texHtml(source)
+    tex.style.fontSize = style.fontSize
+    tex.style.color = style.fill && style.fill !== 'none' ? style.fill : theme.text
+    const x = anchor === 'middle' || turned ? (rect.left + rect.right) / 2 : anchor === 'end' ? rect.right : rect.left
+    tex.style.left = `${x - frame.left}px`
+    tex.style.top = `${(rect.top + rect.bottom) / 2 - frame.top}px`
+    const shift = anchor === 'middle' || turned ? '-50%' : anchor === 'end' ? '-100%' : '0'
+    tex.style.transform = `translate(${shift}, -50%)${turned ? ' rotate(-90deg)' : ''}`
+    text.setAttribute('opacity', '0')
+    box.append(tex)
+  }
+}
+
 // ---- Layout -------------------------------------------------------------------------------
 
 const style = document.createElement('style')
 style.textContent = `
   :root { color-scheme: ${theme.dark ? 'dark' : 'light'}; --plot-background: ${theme.surface}; }
-  html, body { margin: 0; background: ${theme.surface}; color: ${theme.text}; font: 14px/1.45 ${theme.font}; }
+  html, body { margin: 0; background: ${theme.surface}; color: ${theme.text}; font: 15px/1.45 ${MATH_FONT}; }
   body { padding: 0; overflow: hidden; }
   .katex { font-size: 1.08em; }
   #leq-controls { display: grid; grid-template-columns: repeat(3, auto); justify-content: center; align-items: center; gap: 8px 10px; margin: 12px 0 2px; }
@@ -114,7 +160,12 @@ style.textContent = `
   .leq-note { margin: 8px 0 0; text-align: center; }
   .leq-scene { position: relative; border-radius: 8px; cursor: grab; touch-action: none; }
   .leq-scene:active { cursor: grabbing; }
-  .leq-label { color: ${theme.text}; font-size: 13px; pointer-events: none; white-space: nowrap; }
+  .leq-label { color: ${theme.text}; font-size: 14px; pointer-events: none; white-space: nowrap; }
+  .leq-chart { position: relative; }
+  [class*="-swatches"] { font: 13px ${MATH_FONT} !important; color: ${theme.text} !important; }
+  [class*="-swatches"] svg { margin-right: 6px; }
+  .leq-tex { position: absolute; pointer-events: none; white-space: nowrap; line-height: 1; }
+  .leq-tex .katex { font-size: 1.1em; }
   .leq-error { color: ${theme.muted}; font-size: 13px; padding: 4px 0; }
   svg { overflow: visible; }
   figure { margin: 0; }
@@ -235,7 +286,10 @@ function draw(fn: () => Node | void) {
     try {
       drawing++
       const node = fn()
-      if (node instanceof Node) at.replaceChildren(node)
+      if (node instanceof Node) {
+        at.replaceChildren(node)
+        typeset(at)
+      }
     } catch (error) {
       fail(error)
     } finally {
@@ -307,10 +361,16 @@ function plot(options: Record<string, unknown> = {}) {
     grid: true,
     ...options,
     color: scheme ? color : { range: colors, ...color },
-    style: { background: 'transparent', color: theme.text, fontFamily: theme.font, fontSize: '12px', overflow: 'visible', ...((options.style as object) ?? {}) },
+    style: { background: 'transparent', color: theme.text, fontFamily: MATH_FONT, fontSize: '13px', overflow: 'visible', ...((options.style as object) ?? {}) },
   })
-  if (!drawing) slot().append(chart)
-  return chart
+  const box = document.createElement('div')
+  box.className = 'leq-chart'
+  box.append(chart)
+  if (!drawing) {
+    slot().append(box)
+    typeset(box)
+  }
+  return box
 }
 
 // ---- 3D scenes (three.js) -----------------------------------------------------------------
