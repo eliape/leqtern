@@ -330,3 +330,19 @@ def test_llm_mode_picks_the_way_in() -> None:
     assert make_llm(Settings(anthropic_api_key=None)) is None
     chosen = make_llm(Settings(llm_mode="subscription", anthropic_api_key=None))
     assert isinstance(chosen, SubscriptionLLM)
+
+
+async def test_without_code_execution_the_bot_is_not_told_about_the_sandbox(tmp_path) -> None:
+    from fakes import FakeAnswerClient
+    from fakes import text as api_text
+
+    from leqtern.ask import AskRequest, Turn, stream_answer
+    from leqtern.tools import Toolbox
+
+    llm = FakeAnswerClient([([api_text("Hi.")], "end_turn")])
+    llm.code_execution = False
+    request = AskRequest(topic="T", docs=[], messages=[Turn(role="user", text="Plot sin")])
+    [e async for e in stream_answer(llm, request, Toolbox(None, []), None)]  # type: ignore[arg-type]
+    prompt = llm.requests[0]["system"][0]["text"]
+    assert "Running code" not in prompt and "matplotlib" not in prompt
+    assert "show_visual" in prompt
