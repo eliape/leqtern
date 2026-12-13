@@ -155,6 +155,16 @@ style.textContent = `
   .leq-control input[type=range] { width: 140px; margin: 0; accent-color: ${theme.accent}; }
   .leq-control input[type=checkbox] { accent-color: ${theme.accent}; }
   .leq-control select { font: inherit; color: inherit; background: ${theme.surface}; border: 1px solid ${theme.border}; border-radius: 6px; padding: 1px 4px; }
+  .leq-field { display: inline-flex; align-items: center; gap: 6px; }
+  .leq-play { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 1px solid ${theme.border}; border-radius: 50%; background: ${theme.surface}; color: ${theme.text}; cursor: pointer; }
+  .leq-play:hover, .leq-button:hover, .leq-choice button:hover { background: ${theme.background}; }
+  .leq-buttons { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
+  .leq-button { font: 13px ${theme.font}; color: ${theme.text}; background: ${theme.surface}; border: 1px solid ${theme.border}; border-radius: 6px; padding: 3px 12px; cursor: pointer; }
+  .leq-choice { display: inline-flex; border: 1px solid ${theme.border}; border-radius: 6px; overflow: hidden; }
+  .leq-choice button { font: 13px ${theme.font}; color: ${theme.text}; background: ${theme.surface}; border: none; padding: 3px 10px; cursor: pointer; }
+  .leq-choice button + button { border-left: 1px solid ${theme.border}; }
+  .leq-choice button[aria-checked=true] { background: color-mix(in srgb, ${theme.accent} 16%, ${theme.surface}); font-weight: 600; }
+  button:focus-visible { outline: 2px solid ${theme.accent}; outline-offset: 1px; }
   .leq-value { min-width: 2.8em; color: ${theme.muted}; font-variant-numeric: tabular-nums; }
   .leq-slot { display: flex; justify-content: center; }
   .leq-slot + .leq-slot { margin-top: 12px; }
@@ -227,10 +237,25 @@ function redraw() {
   })
 }
 
-type SliderOptions = { label?: string; min?: number; max?: number; step?: number; value?: number; format?: (v: number) => string }
+type SliderOptions = {
+  label?: string
+  min?: number
+  max?: number
+  step?: number
+  value?: number
+  format?: (v: number) => string
+  /** A play button that sweeps the value from min to max, over and over. */
+  play?: boolean
+  /** Seconds one sweep takes. */
+  duration?: number
+}
+
+const PLAY_ICON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>'
+const PAUSE_ICON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 2.5h3v11H4zM9 2.5h3v11H9z" fill="currentColor"/></svg>'
 
 function control(label: string | undefined, input: HTMLElement, readout?: HTMLElement) {
-  const wrap = document.createElement('label')
+  // A label forwards clicks to its first button, which would press a play button or option twice.
+  const wrap = document.createElement(input instanceof HTMLInputElement || input instanceof HTMLSelectElement ? 'label' : 'div')
   wrap.className = 'leq-control'
   if (label) {
     const name = document.createElement('span')
@@ -241,9 +266,10 @@ function control(label: string | undefined, input: HTMLElement, readout?: HTMLEl
   wrap.append(input)
   if (readout) wrap.append(readout)
   controlsRow.append(wrap)
+  if (buttonRow) controlsRow.append(buttonRow)
 }
 
-function slider({ label, min = 0, max = 1, step, value, format }: SliderOptions = {}) {
+function slider({ label, min = 0, max = 1, step, value, format, play = false, duration = 4 }: SliderOptions = {}) {
   const input = document.createElement('input')
   input.type = 'range'
   input.min = String(min)
@@ -255,11 +281,54 @@ function slider({ label, min = 0, max = 1, step, value, format }: SliderOptions 
   const show = () => (readout.textContent = format ? format(+input.value) : fmt(+input.value))
   show()
   input.addEventListener('input', () => {
+    stop()
     show()
     redraw()
   })
-  control(label, input, readout)
+  let playing = 0
+  let button: HTMLButtonElement | undefined
+  function stop() {
+    if (!playing) return
+    cancelAnimationFrame(playing)
+    playing = 0
+    if (button) (button.innerHTML = PLAY_ICON), button.setAttribute('aria-label', 'Play')
+  }
+  function start() {
+    let last = performance.now()
+    const tick = (now: number) => {
+      const span = max - min
+      let next = +input.value + (span * (now - last)) / 1000 / duration
+      last = now
+      if (next > max) next = min + ((next - min) % span)
+      input.value = String(next)
+      show()
+      redraw()
+      playing = requestAnimationFrame(tick)
+    }
+    playing = requestAnimationFrame(tick)
+    button!.innerHTML = PAUSE_ICON
+    button!.setAttribute('aria-label', 'Pause')
+  }
+  let field: HTMLElement = input
+  if (play) {
+    button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'leq-play'
+    button.innerHTML = PLAY_ICON
+    button.setAttribute('aria-label', 'Play')
+    button.addEventListener('click', (event) => {
+      event.preventDefault()
+      if (playing) stop()
+      else start()
+    })
+    field = document.createElement('span')
+    field.className = 'leq-field'
+    field.append(button, input)
+  }
+  control(label, field, readout)
   return {
+    play: () => button && !playing && start(),
+    pause: stop,
     get value() {
       return +input.value
     },
@@ -284,6 +353,67 @@ function toggle({ label, value = false }: { label?: string; value?: boolean } = 
     set value(v: boolean) {
       input.checked = v
       redraw()
+    },
+  }
+}
+
+// Buttons share one row at the end of the controls.
+let buttonRow: HTMLElement | undefined
+
+/** A button that runs `onClick` (e.g. measure, reset, new sample), then redraws. */
+function button({ label, onClick }: { label: string; onClick: () => void }) {
+  if (!buttonRow) {
+    buttonRow = document.createElement('div')
+    buttonRow.className = 'leq-buttons'
+  }
+  controlsRow.append(buttonRow) // kept last, whatever comes after
+  const element = document.createElement('button')
+  element.type = 'button'
+  element.className = 'leq-button'
+  element.innerHTML = texHtml(label)
+  element.addEventListener('click', () => {
+    try {
+      onClick()
+    } catch (error) {
+      fail(error)
+    }
+    redraw()
+  })
+  buttonRow.append(element)
+  return element
+}
+
+/** A row of 2 to 5 options, one picked: quicker than a dropdown for a few choices. */
+function choice<T extends string>({ label, options, value }: { label?: string; options: T[]; value?: T }) {
+  let picked = value ?? options[0]
+  const group = document.createElement('span')
+  group.className = 'leq-choice'
+  group.setAttribute('role', 'radiogroup')
+  const items = options.map((option) => {
+    const item = document.createElement('button')
+    item.type = 'button'
+    item.setAttribute('role', 'radio')
+    item.innerHTML = texHtml(option)
+    item.addEventListener('click', (event) => {
+      event.preventDefault()
+      set(option)
+    })
+    group.append(item)
+    return item
+  })
+  function set(next: T) {
+    picked = next
+    items.forEach((item, i) => item.setAttribute('aria-checked', String(options[i] === picked)))
+    redraw()
+  }
+  items.forEach((item, i) => item.setAttribute('aria-checked', String(options[i] === picked)))
+  control(label, group)
+  return {
+    get value() {
+      return picked
+    },
+    set value(v: T) {
+      set(v)
     },
   }
 }
@@ -617,7 +747,7 @@ function scene3d({ height, camera: eye = [4.4, 1.6, 1.5], target = [0, 0, 0] }: 
 
 // ---- Running the model's code -------------------------------------------------------------
 
-const leq = { colors, theme, plot, slider, toggle, select, draw, note, scene3d, layout, fmt, cfmt, tex: texHtml }
+const leq = { colors, theme, plot, slider, toggle, select, choice, button, draw, note, scene3d, layout, fmt, cfmt, tex: texHtml }
 
 /** Runs a visual's code (the frame calls this), then tells the chat whether it drew. */
 function run(code: (leq: unknown, Plot: unknown, THREE: unknown, data: unknown) => void) {
