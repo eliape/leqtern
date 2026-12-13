@@ -3,6 +3,7 @@ Stand-ins for the Anthropic client that return scripted responses. Each is also 
 API mode wrapped around itself (an ApiLLM), so it can be passed wherever an LLM goes.
 """
 
+import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -55,7 +56,11 @@ class FakeStream:
                     yield SimpleNamespace(type="thinking", thinking=block.thinking)
                 elif block.type == "tool_use":
                     yield SimpleNamespace(type="content_block_start", content_block=block)
-                    yield SimpleNamespace(type="input_json", snapshot=block.input)
+                    yield SimpleNamespace(
+                        type="input_json",
+                        partial_json=json.dumps(block.input),
+                        snapshot=block.input,
+                    )
                     yield SimpleNamespace(type="content_block_stop", content_block=block)
                 else:  # Code the model runs, and what came of it.
                     yield SimpleNamespace(type="content_block_start", content_block=block)

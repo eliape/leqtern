@@ -279,6 +279,39 @@ async def test_a_note_edit_is_named_once_its_text_starts(fake_sdk) -> None:
     assert events == [{"type": "step", "text": "Writing Plan"}]
 
 
+async def test_a_card_shows_while_a_call_is_written_titled_once_the_title_is_whole(
+    fake_sdk,
+) -> None:
+    fake_sdk(
+        [
+            tool_start("make_quiz"),
+            tool_json('{"title": "Deriv'),
+            tool_json('atives", "quest'),
+            tool_json('ions": []}'),
+            tool_stop(),
+            ResultMessage(),
+        ]
+    )
+    tool = quiz_tool()
+    tool.card = "quiz"
+    events = await answer(SubscriptionLLM(), [tool], [])
+    assert events == [
+        {"type": "step", "text": "Writing a quiz"},
+        {"type": "pending", "card": "quiz"},
+        {"type": "pending", "card": "quiz", "title": "Derivatives"},
+    ]
+
+
+async def test_a_card_title_comes_at_the_end_when_nothing_follows_it() -> None:
+    cards = sub.Cards()
+    tool = quiz_tool()
+    tool.card = "visual"
+    assert cards.start(1, tool) == [{"type": "pending", "card": "visual"}]
+    assert cards.delta(1, '{"title": "Bloch sphere"') == []
+    assert cards.stop(1) == [{"type": "pending", "card": "visual", "title": "Bloch sphere"}]
+    assert cards.start(2, quiz_tool()) == []  # No card for a tool without one.
+
+
 async def test_a_tool_reply_with_page_images_goes_back_as_mcp_content() -> None:
     content = sub.mcp_content(
         [

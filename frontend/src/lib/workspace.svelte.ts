@@ -18,6 +18,7 @@ import {
   type NoteEdit,
   undoNoteEdit,
   type OpenCard,
+  type PendingCard,
   noteDiscussion,
   type QuizRecord,
   type RecommendationRequest,
@@ -89,6 +90,8 @@ export type ChatMessage = {
   hints?: Hints
   /** On the model's side: which quiz question or hint card is on show. Not saved. */
   openCard?: number
+  /** On the model's side, while it writes a quiz or a visual: the card that stands in for it. Not saved. */
+  pending?: PendingCard
   /** On the reader's side: the quiz question or hint they had open when they asked. */
   open?: OpenCard
   /** On the model's side: the edits it made to the reader's notes, each with Undo. */
@@ -960,6 +963,14 @@ export class Workspace {
             continue
           }
           stopThinking()
+          if (event.type === 'pending') {
+            // A call written again (a quiz sent back to be fixed) keeps the title it had.
+            const title = event.title ?? (answer.pending?.card === event.card ? answer.pending.title : undefined)
+            answer.pending = { card: event.card, ...(title && { title }) }
+            continue
+          }
+          // Anything else comes once the call is written and run: the card or text takes its place.
+          if (event.type !== 'step') answer.pending = undefined
           if (event.type === 'hints') answer.hints = { items: event.hints, revealed: 0, solution: event.solution }
           else if (event.type === 'quiz') answer.quiz = { ...event.quiz, picked: event.quiz.questions.map(() => null) }
           else if (event.type === 'text') answer.text += event.text
@@ -986,6 +997,7 @@ export class Workspace {
         }
       } finally {
         stopThinking()
+        answer.pending = undefined
       }
     })
   }

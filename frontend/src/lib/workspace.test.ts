@@ -394,6 +394,31 @@ describe('Workspace.ask', () => {
     ])
   })
 
+  it('shows a placeholder card while a quiz is written, until something takes its place', async () => {
+    const ws = new Workspace()
+    ws.addDoc('notes.pdf', bytes(1))
+    const topic = ws.activeTopic!
+    topic.draft = 'Quiz me'
+    const seen: unknown[] = []
+    await ws.ask(topic.id, undefined, async function* () {
+      const answer = () => chatOf(topic).messages[1]
+      yield { type: 'step', text: 'Writing a quiz' }
+      yield { type: 'pending', card: 'quiz' }
+      seen.push({ ...answer().pending })
+      yield { type: 'pending', card: 'quiz', title: 'Derivatives' }
+      seen.push({ ...answer().pending })
+      // Sent back to be fixed and written again: the title stays until the new one arrives.
+      yield { type: 'pending', card: 'quiz' }
+      seen.push({ ...answer().pending })
+      yield { type: 'text', text: 'Here.' }
+      seen.push(answer().pending)
+      yield { type: 'pending', card: 'visual' }
+    })
+    expect(seen).toEqual([{ card: 'quiz' }, { card: 'quiz', title: 'Derivatives' }, { card: 'quiz', title: 'Derivatives' }, undefined])
+    // An answer that ends (or is stopped) mid-call drops its card.
+    expect(chatOf(topic).messages[1].pending).toBeUndefined()
+  })
+
   it('streams the answer into the chat and sends the attached context with the question', async () => {
     const ws = new Workspace()
     const doc = ws.addDoc('notes.pdf', bytes(1))

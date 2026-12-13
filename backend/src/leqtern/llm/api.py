@@ -24,6 +24,7 @@ from ..sandbox import (
     result_of,
 )
 from .base import (
+    Cards,
     Event,
     LLMAuthError,
     LLMBadRequest,
@@ -37,6 +38,8 @@ from .base import (
 
 DECLINED = "\n\n(The model declined to answer this.)"
 CUT_OFF = "\n\n(The answer was cut off because it got too long.)"
+# The key Cards keeps the call being written under.
+WRITING = "writing"
 
 
 def translated(error: anthropic.APIError) -> LLMError:
@@ -209,6 +212,8 @@ class ApiLLM:
         in_run = False
         # The tool whose call is being written and has shown nothing yet, while it has a preview.
         previewing: Tool | None = None
+        # Placeholder cards for the call being written (see Cards).
+        cards = Cards()
 
         for n in range(max_rounds):
             last_round = n == max_rounds - 1
@@ -275,16 +280,26 @@ class ApiLLM:
                                     in_run = False
                                     previewing = None
                                     yield shown
-                            elif event.type == "content_block_stop" and previewing is tool:
-                                previewing = None
-                                raw = getattr(block, "input", None)
-                                shown = tool.preview(raw if isinstance(raw, dict) else {}, True)  # type: ignore[misc]
-                                if shown:
+                                for card in cards.start(WRITING, tool):
                                     in_run = False
-                                    yield shown
-                        elif event.type == "input_json" and previewing:
+                                    yield card
+                            elif event.type == "content_block_stop":
+                                if previewing is tool:
+                                    previewing = None
+                                    raw = getattr(block, "input", None)
+                                    shown = tool.preview(raw if isinstance(raw, dict) else {}, True)  # type: ignore[misc]
+                                    if shown:
+                                        in_run = False
+                                        yield shown
+                                for card in cards.stop(WRITING):
+                                    yield card
+                        elif event.type == "input_json":
+                            # One call is written at a time, so its pieces need no block index.
+                            for card in cards.delta(WRITING, getattr(event, "partial_json", "")):
+                                in_run = False
+                                yield card
                             snapshot = getattr(event, "snapshot", None)
-                            if isinstance(snapshot, dict):
+                            if previewing and isinstance(snapshot, dict):
                                 shown = previewing.preview(snapshot, False)  # type: ignore[misc]
                                 if shown:
                                     in_run = False
