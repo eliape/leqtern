@@ -124,7 +124,9 @@ document.head.append(style)
 const controlsRow = document.createElement('div')
 controlsRow.id = 'leq-controls'
 const output = document.createElement('div')
-document.body.append(output, controlsRow)
+// Readouts (leq.note) sit under the drawing and above the controls, whenever they are made.
+const notes = document.createElement('div')
+document.body.append(output, notes, controlsRow)
 
 function slot(): HTMLElement {
   const div = document.createElement('div')
@@ -249,7 +251,7 @@ function note(text = '') {
   const div = document.createElement('div')
   div.className = 'leq-note'
   div.innerHTML = texHtml(text)
-  output.append(div)
+  notes.append(div)
   return {
     element: div,
     set(next: string) {
@@ -539,7 +541,7 @@ function run(code: (leq: unknown, Plot: unknown, THREE: unknown, data: unknown) 
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
       if (failed) return
-      if (!output.childNodes.length && !controlsRow.childNodes.length) fail(new Error('The code drew nothing: show something with leq.draw, leq.plot or leq.scene3d.'))
+      if (!output.childNodes.length && !notes.childNodes.length && !controlsRow.childNodes.length) fail(new Error('The code drew nothing: show something with leq.draw, leq.plot or leq.scene3d.'))
       else tell({ kind: 'drawn' })
     }),
   )
