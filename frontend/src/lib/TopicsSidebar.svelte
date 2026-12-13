@@ -237,7 +237,16 @@
 >
   <!-- The sidebar button itself stays in the corner above this, outside the sidebar, so it never moves. -->
   <div class="top">
-    <h1>Leqtern</h1>
+    <!-- In the top row, the cursor reaching the name already counts as leaving: heading right along
+         the row is heading for the tabs, so a peek ends there rather than at the sidebar's edge. -->
+    <h1
+      onpointerenter={() => onhover?.(false)}
+      onpointerleave={(e) => {
+        if (sidebar?.contains(e.relatedTarget as Node | null)) onhover?.(true)
+      }}
+    >
+      Leqtern
+    </h1>
   </div>
 
   <button type="button" class="new new-topic" aria-label="New topic" onclick={newTopic}>
@@ -722,6 +731,8 @@
     opacity: 0;
     visibility: hidden;
     box-shadow: none;
+    /* Going is quicker than coming. */
+    transition-duration: 0.14s;
   }
   @media (prefers-reduced-motion: reduce) {
     .topics-sidebar {
