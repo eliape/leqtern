@@ -6,6 +6,7 @@ and tools to search the indexes and read pages, and decides what to look up.
 
 import base64
 import io
+import json
 import time
 import uuid
 from collections import defaultdict
@@ -699,13 +700,39 @@ def question_details(request: AskRequest) -> dict[str, Any]:
     }
 
 
-def written_quiz(raw: Any, typed_share: float = MAX_TYPED_SHARE) -> Quiz | None:
-    """The quiz a make_quiz call wrote, arranged for the reader, or None if it is unusable."""
+def unstring(raw: Any) -> Any:
+    """
+    A tool input with any field the model sent as a JSON string decoded, as models sometimes
+    do with a long list (e.g. "questions": "[{...}]"), so the call needn't be written again.
+    """
+    if isinstance(raw, dict):
+        return {k: unstring(v) for k, v in raw.items()}
+    if isinstance(raw, list):
+        return [unstring(v) for v in raw]
+    if isinstance(raw, str) and raw.lstrip()[:1] in ("[", "{"):
+        try:
+            return unstring(json.loads(raw))
+        except ValueError:
+            return raw
+    return raw
+
+
+def written_quiz(raw: Any, typed_share: float = MAX_TYPED_SHARE) -> tuple[WrittenQuiz, Quiz] | str:
+    """
+    The quiz a make_quiz call wrote, and as arranged for the reader; or, if it is unusable,
+    what is wrong with it, for the model to fix in one go.
+    """
     try:
-        quiz = arrange(WrittenQuiz.model_validate(raw), typed_share=typed_share)
-    except ValidationError:
-        return None
-    return quiz if quiz.questions else None
+        written = WrittenQuiz.model_validate(unstring(raw))
+    except ValidationError as error:
+        problems = [
+            f"{'.'.join(map(str, e['loc'])) or 'input'}: {e['msg']}" for e in error.errors()[:3]
+        ]
+        return "Not shown, the input is invalid: " + "; ".join(problems)
+    quiz = arrange(written, typed_share=typed_share)
+    if not quiz.questions:
+        return "Not shown: no question has a right answer and, for multiple choice, wrong ones."
+    return written, quiz
 
 
 def longest_error(questions: list[int]) -> str:
@@ -836,12 +863,15 @@ def answer_tools(
     sent_back: set[str] = set()
 
     async def make_quiz(raw: dict[str, Any]) -> AsyncIterator[Event | ToolReply]:
-        quiz = None if socratic else written_quiz(raw, typed_share)
-        if quiz is None:
-            why = "Not in a Socratic session." if socratic else "No usable questions."
-            yield ToolReply(why, is_error=True, shown=True)
+        if socratic:
+            yield ToolReply("Not in a Socratic session.", is_error=True, shown=True)
             return
-        flagged = longest_right(WrittenQuiz.model_validate(raw))
+        made = written_quiz(raw, typed_share)
+        if isinstance(made, str):
+            yield ToolReply(made, is_error=True, shown=True)
+            return
+        written, quiz = made
+        flagged = longest_right(written)
         if flagged and "quiz" not in sent_back:
             sent_back.add("quiz")
             yield ToolReply(longest_error(flagged), is_error=True, shown=True)
@@ -877,7 +907,11 @@ def answer_tools(
         yield ToolReply(said)
 
     def writing_quiz(_raw: dict[str, Any] | None, _done: bool) -> Event | None:
-        # A quiz takes a while to write: say so meanwhile.
+        # A quiz takes a while to write: say so meanwhile. A quiz sent back to be fixed is
+        # written again under the same step, so the reader sees one quiz being written.
+        if "writing quiz" in sent_back:
+            return None
+        sent_back.add("writing quiz")
         return {"type": "step", "text": "Writing a quiz"}
 
     def writing_note(raw: dict[str, Any] | None, done: bool) -> Event | None:

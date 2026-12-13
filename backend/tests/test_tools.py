@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from fakes import FakeAnswerClient, text, thinking, tool_use
 from pdfs import filler, make_pdf
@@ -484,9 +486,30 @@ async def test_a_quiz_whose_right_answer_is_clearly_longest_goes_back_once(topic
 
     error = client.requests[1]["messages"][-1]["content"][0]
     assert error["is_error"] and "question 1" in error["content"]
+    # Written twice, but shown as one quiz being written.
+    assert [e["text"] for e in events if e["type"] == "step"] == ["Writing a quiz"]
     [quiz] = [e for e in events if e["type"] == "quiz"]
     [question] = quiz["quiz"]["questions"]
     assert question["choices"][question["answer"]] == "2x"
+
+
+async def test_a_quiz_sent_as_a_json_string_is_shown_and_a_broken_one_says_why(topic) -> None:
+    as_string = written_quiz_input()
+    as_string["questions"] = json.dumps(as_string["questions"])
+    broken = {"title": "Derivatives"}
+    client = FakeAnswerClient(
+        [
+            ([tool_use("q1", "make_quiz", broken)], "tool_use"),
+            ([tool_use("q2", "make_quiz", as_string)], "tool_use"),
+        ]
+    )
+    request = AskRequest(topic="Calc", messages=[Turn(role="user", text="Quiz me")])
+    events = [e async for e in stream_answer(client, request, topic)]
+
+    error = client.requests[1]["messages"][-1]["content"][0]
+    assert error["is_error"] and "questions" in error["content"]
+    assert len(client.requests) == 2
+    assert [e["type"] for e in events] == ["step", "quiz", "done"]
 
 
 async def test_no_quiz_in_a_socratic_session(topic) -> None:
