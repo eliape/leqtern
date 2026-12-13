@@ -401,6 +401,7 @@
         label: 'Delete',
         icon: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v5M14 11v5',
         divider: true,
+        danger: true,
         onselect: () => confirmDeleteSource(workspace, id, name),
       },
     ]

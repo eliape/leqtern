@@ -10,6 +10,8 @@
     icon?: string
     disabled?: boolean
     divider?: boolean
+    /** Can't be undone, like Delete: shown in red. */
+    danger?: boolean
     onselect?: () => void
   }
 </script>
@@ -97,7 +99,7 @@
   {#each items as item (item.label)}
     {#if item.divider}<div class="divider" role="separator"></div>{/if}
     <!-- Disabled items stay focusable, so the arrow keys and screen readers still reach them. -->
-    <button type="button" role="menuitem" aria-disabled={item.disabled || undefined} onclick={() => select(item)}>
+    <button type="button" role="menuitem" class:danger={item.danger} aria-disabled={item.disabled || undefined} onclick={() => select(item)}>
       {#if item.icon}<svg viewBox="0 0 24 24" aria-hidden="true"><path d={item.icon} /></svg>{/if}
       <span class="text">
         <span>{item.label}</span>
@@ -120,6 +122,9 @@
     align-items: flex-start;
     line-height: 1.3;
     white-space: normal;
+  }
+  .menu > button.danger {
+    color: var(--danger);
   }
   .menu > button[aria-disabled='true'] {
     color: var(--muted);
