@@ -68,7 +68,7 @@
       onhover?.(false)
     }}
   >
-    <div class="source-title">{chatTitle(chat)}</div>
+    <div class="source-title"><span class="inline-maths">{@html renderMaths(chatTitle(chat), { inline: true })}</span></div>
     <div class="source-kind">{lastChatLabel(chat)}</div>
   </div>
 {:else if hover.spot && workspace.docs[hover.spot.id]}

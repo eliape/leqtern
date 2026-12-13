@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { renderMaths } from './markdown'
   import type { Snippet } from 'svelte'
   import Dialog from './Dialog.svelte'
 
@@ -61,7 +62,7 @@
     {#each rows as row (row.key)}
       <li>
         <button type="button" onclick={row.onpick}>
-          <span class="title">{row.title}</span>
+          <span class="title"><span class="inline-maths">{@html renderMaths(row.title, { inline: true })}</span></span>
           <span class="meta">{row.meta}</span>
         </button>
       </li>

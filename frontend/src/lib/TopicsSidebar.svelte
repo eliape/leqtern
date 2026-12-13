@@ -433,7 +433,7 @@
                         aria-current={current ? 'true' : undefined}
                         onclick={() => openChat(topic.id, chat.id)}
                       >
-                        <span class="name" use:marquee><span>{title}</span></span>
+                        <span class="name" use:marquee><span><span class="inline-maths">{@html renderMaths(title, { inline: true })}</span></span></span>
                       </button>
                       <button
                         type="button"
