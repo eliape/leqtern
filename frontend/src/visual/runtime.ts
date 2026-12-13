@@ -13,7 +13,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
 import katex from 'katex'
 
-type Theme = { dark: boolean; text: string; muted: string; border: string; surface: string; background: string; accent: string; font: string }
+type Theme = { dark: boolean; text: string; muted: string; border: string; surface: string; background: string; accent: string; danger: string; font: string }
 
 // The categorical colours, in fixed order (validated for colour-blind separation on light and
 // dark surfaces; the dark column is the same hues stepped for a dark background).
@@ -28,6 +28,7 @@ const theme: Theme = {
   surface: '#ffffff',
   background: '#f6f8fa',
   accent: '#0969da',
+  danger: '#cf222e',
   font: 'system-ui, sans-serif',
   ...(JSON.parse(document.getElementById('leq-theme')?.textContent || '{}') as Partial<Theme>),
 }
@@ -158,8 +159,15 @@ style.textContent = `
   .leq-field { display: inline-flex; align-items: center; gap: 6px; }
   .leq-play { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 1px solid ${theme.border}; border-radius: 50%; background: ${theme.surface}; color: ${theme.text}; cursor: pointer; }
   .leq-play:hover, .leq-button:hover, .leq-choice button:hover { background: ${theme.background}; }
-  .leq-buttons { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
+  .leq-group { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; gap: 4px; margin-top: 4px; }
+  .leq-group-name { color: ${theme.muted}; font-size: 12px; }
+  .leq-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+  .leq-buttons.leq-grid { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); }
   .leq-button { font: 13px ${theme.font}; color: ${theme.text}; background: ${theme.surface}; border: 1px solid ${theme.border}; border-radius: 6px; padding: 3px 12px; cursor: pointer; }
+  .leq-button.leq-primary { color: #fff; background: ${theme.accent}; border-color: ${theme.accent}; }
+  .leq-button.leq-primary:hover { background: color-mix(in srgb, ${theme.accent} 85%, ${theme.text}); }
+  .leq-button.leq-danger { color: ${theme.danger}; background: color-mix(in srgb, ${theme.danger} 10%, ${theme.surface}); border-color: color-mix(in srgb, ${theme.danger} 45%, ${theme.surface}); }
+  .leq-button.leq-danger:hover { background: color-mix(in srgb, ${theme.danger} 18%, ${theme.surface}); }
   .leq-choice { display: inline-flex; border: 1px solid ${theme.border}; border-radius: 6px; overflow: hidden; }
   .leq-choice button { font: 13px ${theme.font}; color: ${theme.text}; background: ${theme.surface}; border: none; padding: 3px 10px; cursor: pointer; }
   .leq-choice button + button { border-left: 1px solid ${theme.border}; }
@@ -183,7 +191,8 @@ style.textContent = `
     body.leq-right { display: flex; align-items: stretch; }
     body.leq-right #leq-main { flex: 1 1 60%; min-width: 0; }
     body.leq-right #leq-controls { flex: 0 1 auto; max-width: 38%; min-width: 0; }
-    body.leq-right .leq-buttons { flex-direction: column; align-items: stretch; }
+    body.leq-right .leq-group { align-items: stretch; }
+    body.leq-right .leq-buttons:not(.leq-grid) { flex-direction: column; align-items: stretch; }
     body.leq-right .leq-button { white-space: normal; }
     body.leq-right #leq-controls { grid-template-columns: auto auto; align-content: center; justify-content: start;
       margin: 0 0 0 16px; padding: 0 0 0 16px; border-top: none; border-left: 1px solid ${theme.border}; }
@@ -269,7 +278,7 @@ function control(label: string | undefined, input: HTMLElement, readout?: HTMLEl
   wrap.append(input)
   if (readout) wrap.append(readout)
   controlsRow.append(wrap)
-  if (buttonRow) controlsRow.append(buttonRow)
+  for (const group of buttonGroups) controlsRow.append(group.box) // kept last
 }
 
 function slider({ label, min = 0, max = 1, step, value, format, play = false, duration = 4 }: SliderOptions = {}) {
@@ -360,19 +369,44 @@ function toggle({ label, value = false }: { label?: string; value?: boolean } = 
   }
 }
 
-// Buttons share one row at the end of the controls.
-let buttonRow: HTMLElement | undefined
+// Buttons sit in groups after the other controls: one row unless leq.buttons starts another.
+type ButtonGroup = { box: HTMLElement; row: HTMLElement }
+const buttonGroups: ButtonGroup[] = []
 
-/** A button that runs `onClick` (e.g. measure, reset, new sample), then redraws. */
-function button({ label, onClick }: { label: string; onClick: () => void }) {
-  if (!buttonRow) {
-    buttonRow = document.createElement('div')
-    buttonRow.className = 'leq-buttons'
+/** Starts a new group for the buttons made after it: an optional small heading, and a grid of
+ * `columns` equal buttons instead of a wrapping row. */
+function buttons({ label, columns }: { label?: string; columns?: number } = {}): ButtonGroup {
+  const box = document.createElement('div')
+  box.className = 'leq-group'
+  if (label) {
+    const name = document.createElement('span')
+    name.className = 'leq-group-name'
+    name.innerHTML = texHtml(label)
+    box.append(name)
   }
-  controlsRow.append(buttonRow) // kept last, whatever comes after
+  const row = document.createElement('div')
+  row.className = 'leq-buttons'
+  if (columns && columns > 0) {
+    row.classList.add('leq-grid')
+    row.style.setProperty('--columns', String(Math.min(Math.round(columns), 6)))
+  }
+  box.append(row)
+  const group = { box, row }
+  buttonGroups.push(group)
+  controlsRow.append(box)
+  return group
+}
+
+type Tone = 'primary' | 'danger'
+
+/** A button that runs `onClick` (e.g. measure, reset, new sample), then redraws. `tone`
+ * 'primary' fills it with the accent (start, run), 'danger' tints it red (reset, clear). */
+function button({ label, onClick, tone }: { label: string; onClick: () => void; tone?: Tone }) {
+  const group = buttonGroups.at(-1) ?? buttons()
   const element = document.createElement('button')
   element.type = 'button'
   element.className = 'leq-button'
+  if (tone === 'primary' || tone === 'danger') element.classList.add(`leq-${tone}`)
   element.innerHTML = texHtml(label)
   element.addEventListener('click', () => {
     try {
@@ -382,7 +416,7 @@ function button({ label, onClick }: { label: string; onClick: () => void }) {
     }
     redraw()
   })
-  buttonRow.append(element)
+  group.row.append(element)
   return element
 }
 
@@ -750,7 +784,7 @@ function scene3d({ height, camera: eye = [4.4, 1.6, 1.5], target = [0, 0, 0] }: 
 
 // ---- Running the model's code -------------------------------------------------------------
 
-const leq = { colors, theme, plot, slider, toggle, select, choice, button, draw, note, scene3d, layout, fmt, cfmt, tex: texHtml }
+const leq = { colors, theme, plot, slider, toggle, select, choice, button, buttons, draw, note, scene3d, layout, fmt, cfmt, tex: texHtml }
 
 /** Runs a visual's code (the frame calls this), then tells the chat whether it drew. */
 function run(code: (leq: unknown, Plot: unknown, THREE: unknown, data: unknown) => void) {

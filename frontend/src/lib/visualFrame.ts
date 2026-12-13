@@ -9,7 +9,7 @@
 export type VisualSpec = { title: string; code: string; data?: unknown }
 
 /** The app's colours and font, which the visual library styles everything from. */
-export type VisualTheme = { dark: boolean; text: string; muted: string; border: string; surface: string; background: string; accent: string; font: string }
+export type VisualTheme = { dark: boolean; text: string; muted: string; border: string; surface: string; background: string; accent: string; danger: string; font: string }
 
 /** The theme the app shows now, read from its CSS. */
 export function currentTheme(root: HTMLElement = document.documentElement): VisualTheme {
@@ -24,6 +24,7 @@ export function currentTheme(root: HTMLElement = document.documentElement): Visu
     surface: token('--surface', '#ffffff'),
     background: token('--chat-bg', '#f6f8fa'),
     accent: token('--accent', '#0969da'),
+    danger: token('--danger', '#cf222e'),
     font: css.fontFamily || 'system-ui, sans-serif',
   }
 }
