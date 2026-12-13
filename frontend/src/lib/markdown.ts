@@ -189,6 +189,9 @@ export function selectedMarkdown(range: Range): string {
   return (root.textContent ?? '').replace(/\u2060/g, '').replace(/[^\S\n]*\n\s*/g, '\n').trim()
 }
 
+/** A name as citations are matched: composed letters, any case, underscores and runs of spaces as one space. */
+const citeKey = (name: string) => name.normalize('NFC').toLowerCase().replace(/[_\s]+/g, ' ').trim()
+
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 // "p. 41", "pp. 41–43", also spelled out or in Swedish ("page 41", "s. 41", "sid. 41").
@@ -202,17 +205,23 @@ const PAGES = String.raw`(?:pp?\.|pages?|ss?\.|sid\.|sidorna|sidan|sida)\s*(\d+)
  * Code, maths and links are left alone.
  */
 export function linkCitations(root: HTMLElement, docs: CitableDocs) {
+  // The model may write a name's letters composed where the file system decomposed them (a macOS
+  // "ä" is "a" plus a combining mark), or underscores as spaces, or the source's title.
   const byName = new Map<string, string>()
   for (const doc of docs.names) {
-    byName.set(doc.toLowerCase(), doc)
+    byName.set(citeKey(doc), doc)
     const bare = doc.replace(/\.pdf$/i, '')
-    if (bare && bare !== doc) byName.set(bare.toLowerCase(), doc)
+    if (bare && bare !== doc) byName.set(citeKey(bare), doc)
+    const title = docs.titles?.[doc]
+    if (title && !byName.has(citeKey(title))) byName.set(citeKey(title), doc)
   }
   const byAlias = new Map<string, string>()
   for (const [alias, doc] of Object.entries(docs.aliases ?? {})) {
-    if (docs.names.includes(doc)) byAlias.set(alias.toLowerCase(), doc)
+    if (docs.names.includes(doc)) byAlias.set(citeKey(alias), doc)
   }
-  const names = [...byName.keys(), ...byAlias.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp)
+  const names = [...byName.keys(), ...byAlias.keys()]
+    .sort((a, b) => b.length - a.length)
+    .map((key) => escapeRegExp(key).replace(/ /g, String.raw`[_\s]+`))
   if (!names.length) return
   // A note's section is cited by its heading: "(Formula sheet, § Fourier series)".
   const named = String.raw`(?<![\w.-])(${names.join('|')}),?\s*(?:${PAGES}|§\s*([^;)\n]+?)(?=\s*[;)]))`
@@ -228,14 +237,14 @@ export function linkCitations(root: HTMLElement, docs: CitableDocs) {
   while (walker.nextNode()) texts.push(walker.currentNode as Text)
 
   for (const node of texts) {
-    const text = node.data
+    const text = node.data.normalize('NFC')
     const matches = [...text.matchAll(pattern)]
     if (!matches.length) continue
     const pieces: (string | HTMLElement)[] = []
     let at = 0
     for (const match of matches) {
       const [whole, name, namedPage, namedEnd, heading, alonePage, aloneEnd] = match
-      const key = name?.toLowerCase()
+      const key = name ? citeKey(name) : undefined
       const doc = key ? (byName.get(key) ?? byAlias.get(key)!) : docs.current!
       const page = namedPage ?? alonePage ?? '1'
       const end = namedEnd ?? aloneEnd
