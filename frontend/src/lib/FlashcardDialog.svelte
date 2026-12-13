@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { askConfirm } from './ask'
   import CardEditor from './CardEditor.svelte'
   import type { Pick } from './context'
   import Dropdown from './Dropdown.svelte'
@@ -143,8 +144,16 @@
   }
 
   /** Close, after asking when that would throw away cards not yet added. */
-  function close() {
-    if (step === 'preview' && (cards.length || upgrades.length) && !confirm('Close without adding these cards to the deck?')) return
+  async function close() {
+    if (step === 'preview' && (cards.length || upgrades.length)) {
+      const yes = await askConfirm('The cards you made will be lost.', {
+        title: 'Close without adding these cards to the deck?',
+        confirmLabel: 'Discard cards',
+        cancelLabel: 'Keep editing',
+        destructive: true,
+      })
+      if (!yes) return
+    }
     onclose()
   }
 
