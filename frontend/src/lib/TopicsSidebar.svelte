@@ -769,7 +769,8 @@
     font-family: var(--wordmark-font);
     font-size: 1.4rem;
     font-weight: 500;
-    line-height: 1;
+    /* Tall enough that overflow: hidden keeps the q's descender. */
+    line-height: 1.35;
   }
 
   .new {
