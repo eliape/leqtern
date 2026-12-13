@@ -91,6 +91,48 @@ function texHtml(text: string): string {
     .join('')
 }
 
+const GREEK: Record<string, string> = {
+  alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ',
+  vartheta: 'ϑ', iota: 'ι', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', rho: 'ρ', sigma: 'σ',
+  tau: 'τ', upsilon: 'υ', phi: 'φ', varphi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω', Gamma: 'Γ', Delta: 'Δ',
+  Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Pi: 'Π', Sigma: 'Σ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω', hbar: 'ħ', ell: 'ℓ',
+  infty: '∞', cdot: '·', times: '×', pm: '±', mp: '∓', le: '≤', leq: '≤', ge: '≥', geq: '≥', ne: '≠', neq: '≠',
+  approx: '≈', partial: '∂', nabla: '∇', degree: '°', circ: '°', langle: '⟨', rangle: '⟩', to: '→', rightarrow: '→',
+}
+const SUB: Record<string, string> = Object.fromEntries(
+  [...'0123456789+-=()aehijklmnoprstuvx'].map((c, i) => [c, '₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ'[i]]),
+)
+const SUP: Record<string, string> = Object.fromEntries([...'0123456789+-=()n'].map((c, i) => [c, '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿ'[i]]))
+const script = (text: string, map: Record<string, string>, mark: string) =>
+  [...text].every((c) => c in map) ? [...text].map((c) => map[c]).join('') : `${mark}${text.length > 1 ? `(${text})` : text}`
+
+/** Plain text for $maths$ where KaTeX can't go (chart tooltips): Greek letters, sub- and superscripts. */
+function texPlain(text: string): string {
+  return text.replace(/\$([^$]+)\$/g, (_, tex: string) => {
+    let out = tex
+      .replace(/\\(?:mathrm|text|mathit|mathbf|operatorname)\{([^{}]*)\}/g, '$1')
+      .replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, '$1/$2')
+      .replace(/\\sqrt\{([^{}]*)\}/g, '√($1)')
+      .replace(/\\([A-Za-z]+)/g, (m, name: string) => GREEK[name] ?? (name === 'left' || name === 'right' ? '' : name))
+      .replace(/\\[,;:! ]/g, ' ')
+    out = out.replace(/_\{([^{}]*)\}|_(\S)/g, (_m, a?: string, b?: string) => script(a ?? b ?? '', SUB, '_'))
+    out = out.replace(/\^\{([^{}]*)\}|\^(\S)/g, (_m, a?: string, b?: string) => script(a ?? b ?? '', SUP, '^'))
+    return out.replace(/[{}]/g, '')
+  })
+}
+
+/** Keeps a chart's hover tooltips free of raw $LaTeX$: Plot draws them on each pointer move. */
+function plainTips(svg: Element) {
+  const fix = () => {
+    for (const span of svg.querySelectorAll('[aria-label="tip"] tspan')) {
+      for (const node of span.childNodes) {
+        if (node.nodeType === Node.TEXT_NODE && (node as Text).data.includes('$')) (node as Text).data = texPlain((node as Text).data)
+      }
+    }
+  }
+  new MutationObserver(fix).observe(svg, { childList: true, subtree: true, characterData: true })
+}
+
 // Axis labels are set in KaTeX's font, so they read like the maths around them.
 const MATH_FONT = "KaTeX_Main, 'Latin Modern Roman', 'Times New Roman', serif"
 
@@ -575,6 +617,7 @@ function plot(options: Record<string, unknown> = {}) {
   const box = document.createElement('div')
   box.className = 'leq-chart'
   box.append(chart)
+  for (const svg of box.querySelectorAll('svg')) plainTips(svg)
   if (!drawing) {
     slot().append(box)
     typeset(box)
