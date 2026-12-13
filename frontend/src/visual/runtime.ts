@@ -145,7 +145,7 @@ style.textContent = `
   html, body { margin: 0; background: ${theme.surface}; color: ${theme.text}; font: 14px/1.45 ${theme.font}; }
   body { padding: 0; overflow: hidden; }
   .katex { font-size: 1.08em; }
-  #leq-controls { display: grid; grid-template-columns: repeat(3, auto); justify-content: center; align-items: center; gap: 8px 10px; margin: 12px 0 2px; }
+  #leq-controls { display: grid; grid-template-columns: repeat(3, auto); justify-content: center; align-items: center; gap: 8px 10px; margin: 14px 0 2px; padding-top: 14px; border-top: 1px solid ${theme.border}; }
   #leq-controls:empty { display: none; }
   .leq-control { display: contents; font-size: 13px; line-height: 1.2; }
   .leq-control > * { font-size: 13px; }
