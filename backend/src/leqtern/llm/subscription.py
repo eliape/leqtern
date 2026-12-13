@@ -28,6 +28,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from .base import (
+    Cards,
     Event,
     LLMAuthError,
     LLMBadRequest,
@@ -37,6 +38,7 @@ from .base import (
     Round,
     Tool,
     ToolReply,
+    partial_json,
 )
 
 SERVER = "leqtern"
@@ -165,17 +167,6 @@ def failed(error: str | None, detail: str = "") -> LLMError:
     if error == "invalid_request":
         return LLMBadRequest(f"The request was rejected: {detail}".rstrip(": "))
     return LLMUnavailable(f"Claude Code returned an error. {detail}".strip())
-
-
-def partial_json(text: str) -> dict[str, Any] | None:
-    """The input of a tool call so far, from the JSON that has arrived."""
-    try:
-        import jiter
-
-        value = jiter.from_json(text.encode(), partial_mode="trailing-strings")
-    except Exception:
-        return None
-    return value if isinstance(value, dict) else None
 
 
 class Session:
@@ -462,6 +453,7 @@ class SubscriptionLLM:
         # Tool calls being written, by block index: the tool, its JSON so far, and whether it
         # still has a preview to show.
         writing: dict[int, list[Any]] = {}
+        cards = Cards()
         done = False
         items = session.items()
         try:
@@ -473,7 +465,7 @@ class SubscriptionLLM:
                     check(item)
                     name = type(item).__name__
                     if name == "StreamEvent" and item.parent_tool_use_id is None:
-                        for event in self.stream_event(item.event, by_name, writing):
+                        for event in self.stream_event(item.event, by_name, writing, cards):
                             if event["type"] == "text" and first_text is None:
                                 # Logged on the round it arrived in.
                                 first_text = rounds.text_at = time.monotonic() - began
@@ -499,42 +491,57 @@ class SubscriptionLLM:
 
     @staticmethod
     def stream_event(
-        event: dict[str, Any], tools: dict[str, Tool], writing: dict[int, list[Any]]
+        event: dict[str, Any],
+        tools: dict[str, Tool],
+        writing: dict[int, list[Any]],
+        cards: Cards | None = None,
     ) -> list[Event]:
         """What to show for one raw API stream event of the answer."""
         kind = event.get("type")
         index = event.get("index", 0)
+        cards = cards or Cards()
         if kind == "content_block_start":
             block = event.get("content_block") or {}
             tool = tools.get(str(block.get("name", "")).removeprefix(PREFIX))
-            if block.get("type") == "tool_use" and tool and tool.preview:
-                shown = tool.preview(None, False)
-                if shown:
-                    return [shown]
-                writing[index] = [tool, ""]
-            return []
+            if block.get("type") != "tool_use" or not tool:
+                return []
+            shown = []
+            if tool.preview:
+                step = tool.preview(None, False)
+                if step:
+                    shown.append(step)
+                else:
+                    writing[index] = [tool, ""]
+            return shown + cards.start(index, tool)
         if kind == "content_block_delta":
             delta = event.get("delta") or {}
             if delta.get("type") == "text_delta" and delta.get("text"):
                 return [{"type": "text", "text": delta["text"]}]
             if delta.get("type") == "thinking_delta" and delta.get("thinking"):
                 return [{"type": "thinking", "text": delta["thinking"]}]
-            if delta.get("type") == "input_json_delta" and index in writing:
+            if delta.get("type") != "input_json_delta":
+                return []
+            shown = cards.delta(index, delta.get("partial_json", ""))
+            if index in writing:
                 tool, so_far = writing[index]
                 so_far += delta.get("partial_json", "")
                 writing[index][1] = so_far
                 raw = partial_json(so_far)
-                shown = tool.preview(raw, False) if raw is not None else None
-                if shown:
+                step = tool.preview(raw, False) if raw is not None else None
+                if step:
                     del writing[index]
-                    return [shown]
-            return []
-        if kind == "content_block_stop" and index in writing:
-            tool, so_far = writing.pop(index)
-            try:
-                raw = json.loads(so_far) if so_far else {}
-            except ValueError:
-                raw = partial_json(so_far) or {}
-            shown = tool.preview(raw, True)
-            return [shown] if shown else []
+                    shown.insert(0, step)
+            return shown
+        if kind == "content_block_stop":
+            shown = []
+            if index in writing:
+                tool, so_far = writing.pop(index)
+                try:
+                    raw = json.loads(so_far) if so_far else {}
+                except ValueError:
+                    raw = partial_json(so_far) or {}
+                step = tool.preview(raw, True)
+                if step:
+                    shown.append(step)
+            return shown + cards.stop(index)
         return []

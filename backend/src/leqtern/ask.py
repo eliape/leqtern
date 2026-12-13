@@ -859,7 +859,7 @@ async def stream_answer(
 
 def visual_tool(visuals: Visuals, outputs: dict[str, Any] | None) -> Tool:
     run = visual_tool_run(visuals, {} if outputs is None else outputs)
-    return Tool(VISUAL_TOOL, run, preview=visual_preview)
+    return Tool(VISUAL_TOOL, run, preview=visual_preview, card="visual")
 
 
 def answer_tools(
@@ -937,7 +937,7 @@ def answer_tools(
     return [
         *(lookup_tools(toolbox, TOOLS) if toolbox.docs else []),
         Tool(HINTS_TOOL, show_hints),
-        Tool(QUIZ_TOOL, make_quiz, preview=writing_quiz),
+        Tool(QUIZ_TOOL, make_quiz, preview=writing_quiz, card="quiz"),
         *([Tool(EDIT_NOTE_TOOL, edit_note, preview=writing_note)] if toolbox.notes else []),
         *([visual_tool(visuals, outputs)] if visuals else []),
     ]

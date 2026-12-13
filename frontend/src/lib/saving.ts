@@ -58,7 +58,7 @@ export function savedMessage(message: ChatMessage): ChatMessage {
     const { id, role, status, mode } = message
     return { id, role, text: '', status, ...(mode && { mode }) }
   }
-  const { context, openCard: _open, images, ...others } = message
+  const { context, openCard: _open, pending: _pending, images, ...others } = message
   // Pasted images keep only their thumbnails.
   const rest: ChatMessage = { ...others, ...(images?.length && { images: images.map(({ data: _data, ...image }) => image) }) }
   if (!context) return { ...rest }

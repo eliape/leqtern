@@ -96,6 +96,8 @@ export type AnswerEvent =
   | { type: 'note'; edit: NoteEdit }
   // A visual that failed to draw: the model makes it again, so it leaves the text.
   | { type: 'drop_visual'; id: string }
+  // The model has begun writing a quiz or a visual: a placeholder card, titled once the title is written.
+  | ({ type: 'pending' } & PendingCard)
 
 /**
  * An edit the model made to one of the reader's notes, as the chat shows it: the note (its
@@ -113,6 +115,9 @@ export type NoteEdit = {
   created?: boolean
   undone?: boolean
 }
+
+/** A quiz or a visual being written, shown as a shimmering card of its shape. */
+export type PendingCard = { card: 'quiz' | 'visual'; title?: string }
 
 /** Hints the model showed for an exercise, and how many of them the reader has turned over. */
 export type Hints = {
@@ -160,6 +165,8 @@ export async function* fetchAnswer(
         output?: unknown
         edit?: NoteEdit
         id?: unknown
+        card?: unknown
+        title?: unknown
       }
       if (event.type === 'note' && event.edit && typeof event.edit.doc === 'string') yield { type: 'note', edit: event.edit }
       else if (event.type === 'quiz' && event.quiz && Array.isArray(event.quiz.questions)) yield { type: 'quiz', quiz: event.quiz }
@@ -168,6 +175,8 @@ export async function* fetchAnswer(
         yield { type: 'hints', hints: event.hints.filter((h): h is string => typeof h === 'string'), solution: true }
       else if (event.type === 'hints' && Array.isArray(event.hints))
         yield { type: 'hints', hints: event.hints.filter((h): h is string => typeof h === 'string') }
+      else if (event.type === 'pending' && (event.card === 'quiz' || event.card === 'visual'))
+        yield { type: 'pending', card: event.card, ...(typeof event.title === 'string' && event.title && { title: event.title }) }
       else if (event.type === 'drop_visual' && typeof event.id === 'string') yield { type: 'drop_visual', id: event.id }
       else if (event.type === 'code')
         yield {

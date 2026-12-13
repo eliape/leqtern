@@ -14,6 +14,7 @@
   import { setEffort, setModel, settings } from './settings.svelte'
   import { MODES } from './modes'
   import ChatSwitcher from './ChatSwitcher.svelte'
+  import PendingCard from './PendingCard.svelte'
   import QuizCard from './QuizCard.svelte'
   import HintDeck from './HintDeck.svelte'
   import { streamFade } from './streamFade'
@@ -596,6 +597,9 @@
             {:else if message.text}
               <!-- What the reader typed stays plain text, with only its maths typeset. -->
               <span class="text markdown typed">{@html renderMaths(message.text)}</span>
+            {/if}
+            {#if message.pending}
+              <PendingCard pending={message.pending} />
             {/if}
             {#if message.quiz}
               <QuizCard

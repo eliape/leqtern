@@ -41,7 +41,17 @@ async def test_a_visual_is_kept_and_shown_where_the_model_made_it(tmp_path) -> N
     )
     events = await answer(client, tmp_path, visuals, lambda v: visuals.report(v, None))
 
-    assert [e["type"] for e in events] == ["text", "step", "text", "text", "done"]
+    assert [e["type"] for e in events] == [
+        "text",
+        "step",
+        "pending",
+        "pending",
+        "text",
+        "text",
+        "done",
+    ]
+    assert events[3] == {"type": "pending", "card": "visual", "title": "Bloch sphere"}
+    events = [e for e in events if e["type"] != "pending"]
     assert events[1]["text"] == "Drawing a visual"
     [kept] = (tmp_path / "visuals").iterdir()
     assert events[2]["text"].strip() == f"![Visual](/api/visuals/{kept.stem})"

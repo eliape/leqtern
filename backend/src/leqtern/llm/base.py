@@ -38,6 +38,8 @@ class Tool:
     # An event to show while the model is still writing a call, from the input so far (None
     # before any has arrived; `done` once all of it has). The first one given is shown.
     preview: Callable[[dict[str, Any] | None, bool], Event | None] | None = None
+    # A placeholder card the chat shows while the call is written ("quiz", "visual"): see Cards.
+    card: str | None = None
 
     @property
     def name(self) -> str:
@@ -126,3 +128,59 @@ class LLM(Protocol):
         it saves go in `outputs` by name.
         """
         ...
+
+
+def partial_json(text: str) -> dict[str, Any] | None:
+    """The input of a tool call so far, from the JSON that has arrived."""
+    try:
+        import jiter
+
+        value = jiter.from_json(text.encode(), partial_mode="trailing-strings")
+    except Exception:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+class Cards:
+    """
+    Placeholder cards for tool calls being written, by stream block: {"type": "pending", "card":
+    "quiz"} as a call starts, then again with its "title" once the title is written in full
+    (the next field has begun, or the call is done). Titles come first in the tools' inputs, so
+    they arrive while the rest is still being written.
+    """
+
+    def __init__(self) -> None:
+        # The calls being written: their tool, JSON so far, and whether the title went out.
+        self.calls: dict[Any, list[Any]] = {}
+
+    def start(self, key: Any, tool: Tool | None) -> list[Event]:
+        if not tool or not tool.card:
+            return []
+        self.calls[key] = [tool, "", False]
+        return [{"type": "pending", "card": tool.card}]
+
+    def delta(self, key: Any, partial: str) -> list[Event]:
+        call = self.calls.get(key)
+        if not call or call[2]:
+            return []
+        call[1] += partial
+        raw = partial_json(call[1]) or {}
+        if not set(raw) - {"title"}:
+            return []
+        # The next field has begun: the title is whole, or there is none to wait for.
+        call[2] = True
+        return self.titled(call, raw)
+
+    def stop(self, key: Any) -> list[Event]:
+        call = self.calls.pop(key, None)
+        if not call or call[2]:
+            return []
+        return self.titled(call, partial_json(call[1]) or {})
+
+    @staticmethod
+    def titled(call: list[Any], raw: dict[str, Any]) -> list[Event]:
+        call[2] = True
+        title = raw.get("title")
+        if not isinstance(title, str) or not title.strip():
+            return []
+        return [{"type": "pending", "card": call[0].card, "title": title.strip()}]

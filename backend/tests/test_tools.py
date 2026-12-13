@@ -449,7 +449,13 @@ async def test_a_quiz_asked_for_in_the_chat_is_shown_and_ends_the_answer(topic) 
     request = AskRequest(topic="Calc", messages=[Turn(role="user", text="Quiz me on this")])
     events = [e async for e in stream_answer(client, request, topic)]
 
-    assert [e["type"] for e in events] == ["text", "step", "quiz", "done"]
+    assert [e["type"] for e in events] == ["text", "step", "pending", "pending", "quiz", "done"]
+    # A placeholder card shows while the quiz is written, titled once its title is.
+    assert events[2:4] == [
+        {"type": "pending", "card": "quiz"},
+        {"type": "pending", "card": "quiz", "title": "Derivatives"},
+    ]
+    events = [e for e in events if e["type"] != "pending"]
     assert events[1]["text"] == "Writing a quiz"
     [question] = events[2]["quiz"]["questions"]
     assert question["choices"][question["answer"]] == "2x"
@@ -509,7 +515,7 @@ async def test_a_quiz_sent_as_a_json_string_is_shown_and_a_broken_one_says_why(t
     error = client.requests[1]["messages"][-1]["content"][0]
     assert error["is_error"] and "questions" in error["content"]
     assert len(client.requests) == 2
-    assert [e["type"] for e in events] == ["step", "quiz", "done"]
+    assert [e["type"] for e in events if e["type"] != "pending"] == ["step", "quiz", "done"]
 
 
 async def test_no_quiz_in_a_socratic_session(topic) -> None:
@@ -524,7 +530,7 @@ async def test_no_quiz_in_a_socratic_session(topic) -> None:
     )
     events = [e async for e in stream_answer(client, request, topic)]
 
-    assert [e["type"] for e in events] == ["step", "text", "done"]
+    assert [e["type"] for e in events if e["type"] != "pending"] == ["step", "text", "done"]
     assert client.requests[1]["messages"][-1]["content"][0]["is_error"]
 
 
