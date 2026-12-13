@@ -200,7 +200,8 @@ style.textContent = `
   .leq-control select { font: inherit; color: inherit; background: ${theme.surface}; border: 1px solid ${theme.border}; border-radius: 6px; padding: 1px 4px; }
   .leq-field { display: inline-flex; align-items: center; gap: 6px; }
   .leq-play { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 1px solid ${theme.border}; border-radius: 50%; background: ${theme.surface}; color: ${theme.text}; cursor: pointer; }
-  .leq-play:hover, .leq-button:hover, .leq-choice button:hover { background: ${theme.background}; }
+  .leq-speed { min-width: 30px; height: 22px; padding: 0 6px; font: 12px ${theme.font}; font-variant-numeric: tabular-nums; color: ${theme.muted}; background: ${theme.surface}; border: 1px solid ${theme.border}; border-radius: 11px; cursor: pointer; }
+  .leq-speed:hover, .leq-play:hover, .leq-button:hover, .leq-choice button:hover { background: ${theme.background}; }
   .leq-group { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; gap: 4px; margin-top: 4px; }
   .leq-group-name { color: ${theme.muted}; font-size: 12px; }
   .leq-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
@@ -337,6 +338,8 @@ function control(label: string | undefined, input: HTMLElement, readout?: HTMLEl
   for (const group of buttonGroups) controlsRow.append(group.box) // kept last
 }
 
+const SPEEDS = [1, 2, 0.5]
+
 function slider({ label, min = 0, max = 1, step, value, format, play = false, duration = 4 }: SliderOptions = {}) {
   const input = document.createElement('input')
   input.type = 'range'
@@ -354,6 +357,7 @@ function slider({ label, min = 0, max = 1, step, value, format, play = false, du
     redraw()
   })
   let playing = 0
+  let speed = 1
   let button: HTMLButtonElement | undefined
   function stop() {
     if (!playing) return
@@ -365,7 +369,7 @@ function slider({ label, min = 0, max = 1, step, value, format, play = false, du
     let last = performance.now()
     const tick = (now: number) => {
       const span = max - min
-      let next = +input.value + (span * (now - last)) / 1000 / duration
+      let next = +input.value + (span * speed * (now - last)) / 1000 / duration
       last = now
       if (next > max) next = min + ((next - min) % span)
       input.value = String(next)
@@ -389,9 +393,23 @@ function slider({ label, min = 0, max = 1, step, value, format, play = false, du
       if (playing) stop()
       else start()
     })
+    // Speed cycles 1× -> 2× -> 0.5× on each click, playing or not.
+    const pace = document.createElement('button')
+    pace.type = 'button'
+    pace.className = 'leq-speed'
+    const label = () => {
+      pace.textContent = `${speed === 0.5 ? '½' : speed}×`
+      pace.setAttribute('aria-label', `Speed ${speed}×`)
+    }
+    label()
+    pace.addEventListener('click', (event) => {
+      event.preventDefault()
+      speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]
+      label()
+    })
     field = document.createElement('span')
     field.className = 'leq-field'
-    field.append(button, input)
+    field.append(button, input, pace)
   }
   control(label, field, readout)
   return {
