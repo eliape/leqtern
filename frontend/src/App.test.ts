@@ -687,6 +687,36 @@ describe('App', () => {
     expect(first.style.transform).toBe('')
   })
 
+  it('renames, closes and deletes a source from the right-click menu on its tab', async () => {
+    renderOffline()
+    await pick(pdf('a.pdf', 'a'))
+    await pick(pdf('b.pdf', 'b'))
+    const tab = (name: string) => screen.getByRole('tab', { name }).parentElement!
+    await fireEvent.contextMenu(tab('a.pdf'), { clientX: 20, clientY: 20 })
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    const box = screen.getByRole('textbox', { name: 'Source name' })
+    await fireEvent.input(box, { target: { value: 'Lecture notes' } })
+    await fireEvent.keyDown(box, { key: 'Enter' })
+    expect(await screen.findByRole('tab', { name: 'Lecture notes' })).toBeInTheDocument()
+
+    // Escape leaves the name as it was.
+    await fireEvent.contextMenu(tab('Lecture notes'), { clientX: 20, clientY: 20 })
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    const again = screen.getByRole('textbox', { name: 'Source name' })
+    await fireEvent.input(again, { target: { value: 'Other' } })
+    await fireEvent.keyDown(again, { key: 'Escape' })
+    expect(screen.getByRole('tab', { name: 'Lecture notes' })).toBeInTheDocument()
+
+    await fireEvent.contextMenu(tab('b.pdf'), { clientX: 20, clientY: 20 })
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('tab', { name: 'b.pdf' })).not.toBeInTheDocument())
+
+    await fireEvent.contextMenu(tab('Lecture notes'), { clientX: 20, clientY: 20 })
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
+    await fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.queryByRole('tab', { name: 'Lecture notes' })).not.toBeInTheDocument())
+  })
+
   it('cancels a tab drag with Escape, leaving the order as it was', async () => {
     renderOffline()
     await pick(pdf('a.pdf', 'a'))

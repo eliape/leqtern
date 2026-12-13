@@ -1,5 +1,6 @@
 <script lang="ts">
   import { askConfirm, showNotice } from './ask'
+  import { confirmDeleteSource } from './deleteSource'
   import { tick } from 'svelte'
   import { slide } from 'svelte/transition'
   import { FLASHCARD_ICON } from './flashcards'
@@ -135,12 +136,7 @@
   }
 
   /** Take a PDF out of its topic. Unlike closing its tab, the model no longer sees it. */
-  async function removeSource(id: string, name: string) {
-    const others = workspace.otherTopicsWith(id).map((t) => `“${t.name}”`)
-    const stays = others.length ? ` It stays in ${others.join(', ')}.` : ''
-    const question = `The chat will no longer draw on it.${stays}`
-    if (await askConfirm(question, { title: `Delete “${name}” from this topic?`, destructive: true })) workspace.removeDoc(id)
-  }
+  const removeSource = (id: string, name: string) => confirmDeleteSource(workspace, id, name)
 
   const remove = (id: string, name: string) => confirmDeleteTopic(workspace, id, name)
 

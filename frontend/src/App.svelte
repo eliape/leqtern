@@ -4,6 +4,7 @@
   import { chatReserve } from './lib/chatWidth'
   import ChatPanel from './lib/ChatPanel.svelte'
   import ContextMenu, { type MenuItem } from './lib/ContextMenu.svelte'
+  import { confirmDeleteSource } from './lib/deleteSource'
   import DocControls from './lib/DocControls.svelte'
   import DocPane from './lib/DocPane.svelte'
   import NoteView from './lib/NoteView.svelte'
@@ -363,9 +364,51 @@
   let dragGeometry: { lefts: number[]; widths: number[]; from: number; step: number } | undefined
   let suppressClick = false
 
+  // Right-clicking a tab offers Rename, Close and Delete. Rename turns its name into a box in place.
+  let tabMenu = $state<{ id: string; x: number; y: number }>()
+  let renamingTab = $state<string>()
+  let tabDraft = $state('')
+  function openTabMenu(event: MouseEvent, id: string) {
+    event.preventDefault()
+    tabCard.close()
+    // From the keyboard (the menu key) there is no pointer, so it opens under the tab.
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect()
+    const keyboard = event.clientX === 0 && event.clientY === 0
+    tabMenu = { id, x: keyboard ? box.left : event.clientX, y: keyboard ? box.bottom + 4 : event.clientY }
+  }
+  function startTabRename(id: string) {
+    tabDraft = workspace.docName(id)
+    renamingTab = id
+  }
+  /** The rename box takes focus with its text selected, ready to type over, once it is shown. */
+  function selectOnMount(box: HTMLInputElement) {
+    box.focus()
+    // After the binding has filled in the name.
+    requestAnimationFrame(() => box.select())
+  }
+  function finishTabRename(save: boolean) {
+    const id = renamingTab
+    // Ending first, so the box going away can't finish it a second time.
+    renamingTab = undefined
+    if (save && id && tabDraft.trim() && tabDraft.trim() !== workspace.docName(id)) workspace.renameDoc(id, tabDraft)
+  }
+  function tabMenuItems(id: string): MenuItem[] {
+    const name = workspace.docName(id)
+    return [
+      { label: 'Rename', icon: 'M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z', onselect: () => startTabRename(id) },
+      { label: 'Close', icon: 'M6 6l12 12M18 6L6 18', onselect: () => workspace.closeDoc(id) },
+      {
+        label: 'Delete',
+        icon: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v5M14 11v5',
+        divider: true,
+        onselect: () => confirmDeleteSource(workspace, id, name),
+      },
+    ]
+  }
+
   function tabPointerDown(event: PointerEvent, id: string) {
     if (event.button !== 0 || dragTab !== undefined || !tabsEl) return
-    if ((event.target as Element).closest('.close, button.index-status')) return
+    if ((event.target as Element).closest('.close, button.index-status, .tab-rename')) return
     const startX = event.clientX
     const row = tabsEl
     let started = false
@@ -940,13 +983,32 @@
                 if (dragTab === undefined) showTabCard(id, e.currentTarget)
               }}
               onpointerleave={() => tabCard.leave()}
+              oncontextmenu={(e) => openTabMenu(e, id)}
             >
+              {#if renamingTab === id}
+                <input
+                  class="tab-rename"
+                  use:selectOnMount
+                  aria-label="Source name"
+                  bind:value={tabDraft}
+                  size={Math.max(6, Math.min(tabDraft.length + 1, 28))}
+                  onkeydown={(e) => {
+                    if (e.key === 'Enter') finishTabRename(true)
+                    else if (e.key === 'Escape') finishTabRename(false)
+                    else return
+                    e.preventDefault()
+                    e.stopPropagation()
+                  }}
+                  onblur={() => finishTabRename(true)}
+                />
+              {:else}
               <button
                 type="button"
                 role="tab"
                 aria-selected={id === doc?.id}
                 onclick={() => workspace.selectDoc(id)}><span class="inline-maths">{@html renderMaths(workspace.docName(id), { inline: true })}</span></button
               >
+              {/if}
               {#if workspace.indexing[id]?.status === 'error'}
                 <button type="button" class="index-status failed" title={`${indexTitle(id)} Click to try again.`} onclick={() => workspace.retryIndex(id)}
                   >{indexLabel(id)}</button
@@ -1112,6 +1174,15 @@
   {#if menu}
     <ContextMenu x={menu.x} y={menu.y} label="Study this" items={menuItems(menu)} onclose={() => (menu = undefined)} />
   {/if}
+  {#if tabMenu && workspace.docs[tabMenu.id]}
+    <ContextMenu
+      x={tabMenu.x}
+      y={tabMenu.y}
+      label={`Actions for ${workspace.docName(tabMenu.id)}`}
+      items={tabMenuItems(tabMenu.id)}
+      onclose={() => (tabMenu = undefined)}
+    />
+  {/if}
 </div>
 
 <style>
@@ -1271,6 +1342,20 @@
     color: inherit;
   }
 
+  /* The tab's name being renamed: a box where the name was, as wide as what is typed. */
+  .tab-rename {
+    min-width: 0;
+    height: calc(100% - 4px);
+    margin: 0 0.125rem 0 0.25rem;
+    padding: 0 0.375rem;
+    border: 1px solid var(--accent);
+    border-radius: calc(var(--radius) - 2px);
+    background: var(--surface);
+    color: inherit;
+    font: inherit;
+    outline: none;
+    box-shadow: var(--ring);
+  }
   .tab [role='tab'] {
     overflow: hidden;
     height: 100%;
