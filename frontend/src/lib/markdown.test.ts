@@ -139,6 +139,21 @@ describe('renderMarkdown', () => {
     expect(selectedMarkdown(range).replace(/\u00a0/g, ' ')).toBe('It is linear (a.pdf, pp. 3–5; b.pdf, p. 9). See a.pdf, p. 2.')
   })
 
+  it('links a name written with composed letters, spaces for underscores, or the title', () => {
+    // A macOS file name has "ä" as "a" plus a combining mark; the model writes it as one letter.
+    const name = 'Unimon_Qubit_Hyyppä_et_al_2022.pdf'.normalize('NFD')
+    const docs = { names: [name], titles: { [name]: 'Unimon qubit' } }
+    for (const written of [
+      'Unimon_Qubit_Hyyppä_et_al_2022.pdf'.normalize('NFC'),
+      'Unimon Qubit Hyyppä et al 2022.pdf',
+      'Unimon qubit',
+    ]) {
+      const icon = html(`A superinductor (${written}, p. 2).`, docs).querySelector<HTMLElement>('a.cite-icon')
+      expect(icon?.dataset.doc, written).toBe(name)
+      expect(icon?.dataset.page).toBe('2')
+    }
+  })
+
   it('leaves citations as text when no PDFs are given', () => {
     expect(html('See (book.pdf, p. 41).').querySelector('a')).toBeNull()
   })
