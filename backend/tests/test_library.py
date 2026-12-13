@@ -67,5 +67,8 @@ def test_pasted_images_are_kept_and_served():
     assert served.content == png
     assert served.headers["content-type"] == "image/png"
     assert client.get("/api/images/..%2Fworkspace.json").status_code == 404
+    assert served.headers["x-content-type-options"] == "nosniff"
     refused = client.post("/api/images", content=b"x", headers={"content-type": "text/plain"})
     assert refused.status_code == 415
+    not_image = client.post("/api/images", content=b"<html>", headers={"content-type": "image/png"})
+    assert not_image.status_code == 415

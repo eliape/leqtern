@@ -122,11 +122,11 @@ export function renderMarkdown(source: string, docs?: CitableDocs): string {
   const options = {
     ADD_TAGS: ['semantics', 'annotation'],
     ADD_ATTR: ['target', 'encoding'],
-    FORBID_TAGS: ['image', 'video', 'audio', 'source', 'picture', 'link', 'style'],
-    FORBID_ATTR: ['srcset', 'background', 'poster'],
+    FORBID_TAGS: ['image', 'video', 'audio', 'source', 'picture', 'link', 'style', 'form'],
+    FORBID_ATTR: ['srcset', 'background', 'poster', 'formaction'],
   }
   const root = document.createElement('div')
-  root.append(DOMPurify.sanitize(html, { ...options, RETURN_DOM_FRAGMENT: true }))
+  root.append(DOMPurify.sanitize(html, { ...options, RETURN_DOM_FRAGMENT: true }) ?? '')
   keepOnlyPlots(root)
   if (docs?.names.length) linkCitations(root, docs)
   return root.innerHTML

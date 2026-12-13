@@ -20,7 +20,7 @@ from .deck import CardDraft, Decks
 from .dedup import SentenceEmbedder
 from .flashcards import FlashcardRequest, make_flashcards, sync_vectors
 from .flashcards import Services as FlashcardServices
-from .images import IMAGE_TYPES, keep_image
+from .images import IMAGE_TYPES, is_image, keep_image
 from .index import Indexer
 from .library import Library
 from .llm import LLM, LLMError, make_llm
@@ -70,7 +70,10 @@ async def only_local_pages(request: Request, call_next):
         return JSONResponse(
             {"detail": "Requests from other sites are not allowed."}, status_code=403
         )
-    return await call_next(request)
+    response = await call_next(request)
+    # Files are what their type says: the browser never guesses another from their bytes.
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @app.get("/api/health")
@@ -193,6 +196,8 @@ async def add_image(request: Request, services: ServicesDep) -> dict[str, str]:
     data = await request.body()
     if len(data) > MAX_IMAGE_BYTES:
         raise HTTPException(status_code=413, detail="That image is too large.")
+    if not is_image(data, kind):
+        raise HTTPException(status_code=415, detail="That is not a PNG or JPEG image.")
     return {"id": keep_image(services.images, data, kind)}
 
 

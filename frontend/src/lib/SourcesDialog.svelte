@@ -22,7 +22,7 @@
   }
 
   let filterOpen = $state(false)
-  let filterKeyboard = false
+  let filterKeyboard = $state(false)
   let filterEl = $state<HTMLElement>()
 
   function toggleFilter(event: MouseEvent) {
