@@ -91,6 +91,48 @@ function texHtml(text: string): string {
     .join('')
 }
 
+/**
+ * Shows a chart's hover tooltips as HTML, so their $maths$ is typeset. Plot draws each tooltip as
+ * SVG text on every pointer move; that one is kept hidden and copied into a box on the same side
+ * of the pointed spot.
+ */
+function htmlTips(box: HTMLElement) {
+  const tip = document.createElement('div')
+  tip.className = 'leq-tip'
+  tip.hidden = true
+  box.append(tip)
+  const html = (node: Node): string => {
+    if (node.nodeType === Node.TEXT_NODE) return texHtml((node as Text).data.replace(/​/g, ''))
+    if (!(node instanceof Element)) return ''
+    const inner = [...node.childNodes].map(html).join('')
+    if (node.getAttribute('font-weight') === 'bold') return `<b>${inner}</b>`
+    const fill = node.getAttribute('fill')
+    if (fill && node.tagName === 'tspan' && node.parentElement?.tagName === 'tspan') return `<span style="color:${fill.replace(/[^#\w(),.% -]/g, '')}">${inner}</span>`
+    return inner
+  }
+  const update = () => {
+    const shown = box.querySelector('svg [aria-label="tip"] > g')
+    const path = shown?.querySelector('path')
+    const text = shown?.querySelector('text')
+    const at = (shown as SVGGElement | null)?.getScreenCTM()
+    if (!shown || !path || !text || !at) return void (tip.hidden = true)
+    tip.innerHTML = [...text.children].map((line) => `<div>${html(line)}</div>`).join('')
+    tip.hidden = false
+    const frame = box.getBoundingClientRect()
+    const drawn = path.getBoundingClientRect()
+    const x = at.e - frame.left
+    const y = at.f - frame.top
+    const below = drawn.top >= at.f - 1
+    const side = drawn.left >= at.e - 1 ? 0 : drawn.right <= at.e + 1 ? -100 : -50
+    const gap = 8
+    tip.style.left = `${x + (side === 0 ? -4 : side === -100 ? 4 : 0)}px`
+    tip.style.top = `${below ? y + gap : y - gap}px`
+    tip.style.transform = `translate(${side}%, ${below ? 0 : -100}%)`
+  }
+  const watch = new MutationObserver(update)
+  for (const svg of box.querySelectorAll('svg')) watch.observe(svg, { childList: true, subtree: true, characterData: true })
+}
+
 // Axis labels are set in KaTeX's font, so they read like the maths around them.
 const MATH_FONT = "KaTeX_Main, 'Latin Modern Roman', 'Times New Roman', serif"
 
@@ -158,7 +200,8 @@ style.textContent = `
   .leq-control select { font: inherit; color: inherit; background: ${theme.surface}; border: 1px solid ${theme.border}; border-radius: 6px; padding: 1px 4px; }
   .leq-field { display: inline-flex; align-items: center; gap: 6px; }
   .leq-play { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 1px solid ${theme.border}; border-radius: 50%; background: ${theme.surface}; color: ${theme.text}; cursor: pointer; }
-  .leq-play:hover, .leq-button:hover, .leq-choice button:hover { background: ${theme.background}; }
+  .leq-speed { min-width: 30px; height: 22px; padding: 0 6px; font: 12px ${theme.font}; font-variant-numeric: tabular-nums; color: ${theme.muted}; background: ${theme.surface}; border: 1px solid ${theme.border}; border-radius: 11px; cursor: pointer; }
+  .leq-speed:hover, .leq-play:hover, .leq-button:hover, .leq-choice button:hover { background: ${theme.background}; }
   .leq-group { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; gap: 4px; margin-top: 4px; }
   .leq-group-name { color: ${theme.muted}; font-size: 12px; }
   .leq-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
@@ -207,7 +250,10 @@ style.textContent = `
     body.leq-right .leq-control input[type=range] { width: 120px; }
     body.leq-right .leq-control > :last-child:nth-child(2) { grid-column: 1 / -1; }
   }
-  [aria-label="tip"] { fill: ${theme.surface}; stroke: ${theme.border}; }
+  [aria-label="tip"] { visibility: hidden; }
+  .leq-tip { position: absolute; z-index: 2; pointer-events: none; padding: 5px 9px; font-size: 12px; line-height: 1.5; white-space: nowrap; color: ${theme.text}; background: ${theme.surface}; border: 1px solid ${theme.border}; border-radius: 6px; box-shadow: 0 3px 8px rgba(0, 0, 0, ${theme.dark ? 0.4 : 0.12}); font-variant-numeric: tabular-nums; }
+  .leq-tip b { font-weight: 600; margin-right: 4px; }
+  .leq-tip .katex { font-size: 1.05em; }
 `
 document.head.append(style)
 const controlsRow = document.createElement('div')
@@ -295,6 +341,8 @@ function control(label: string | undefined, input: HTMLElement, readout?: HTMLEl
   for (const group of buttonGroups) controlsRow.append(group.box) // kept last
 }
 
+const SPEEDS = [1, 2, 0.5]
+
 function slider({ label, min = 0, max = 1, step, value, format, play = false, duration = 4 }: SliderOptions = {}) {
   const input = document.createElement('input')
   input.type = 'range'
@@ -312,6 +360,7 @@ function slider({ label, min = 0, max = 1, step, value, format, play = false, du
     redraw()
   })
   let playing = 0
+  let speed = 1
   let button: HTMLButtonElement | undefined
   function stop() {
     if (!playing) return
@@ -323,7 +372,7 @@ function slider({ label, min = 0, max = 1, step, value, format, play = false, du
     let last = performance.now()
     const tick = (now: number) => {
       const span = max - min
-      let next = +input.value + (span * (now - last)) / 1000 / duration
+      let next = +input.value + (span * speed * (now - last)) / 1000 / duration
       last = now
       if (next > max) next = min + ((next - min) % span)
       input.value = String(next)
@@ -347,9 +396,23 @@ function slider({ label, min = 0, max = 1, step, value, format, play = false, du
       if (playing) stop()
       else start()
     })
+    // Speed cycles 1× -> 2× -> 0.5× on each click, playing or not.
+    const pace = document.createElement('button')
+    pace.type = 'button'
+    pace.className = 'leq-speed'
+    const label = () => {
+      pace.textContent = `${speed === 0.5 ? '½' : speed}×`
+      pace.setAttribute('aria-label', `Speed ${speed}×`)
+    }
+    label()
+    pace.addEventListener('click', (event) => {
+      event.preventDefault()
+      speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]
+      label()
+    })
     field = document.createElement('span')
     field.className = 'leq-field'
-    field.append(button, input)
+    field.append(button, input, pace)
   }
   control(label, field, readout)
   return {
@@ -575,6 +638,7 @@ function plot(options: Record<string, unknown> = {}) {
   const box = document.createElement('div')
   box.className = 'leq-chart'
   box.append(chart)
+  htmlTips(box)
   if (!drawing) {
     slot().append(box)
     typeset(box)
