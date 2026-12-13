@@ -58,9 +58,29 @@ new ResizeObserver(() => tell({ kind: 'size', height: Math.ceil(document.documen
 
 // ---- Text with maths ----------------------------------------------------------------------
 
+/** A number for reading: at most `digits` decimals, no trailing zeros, no "-0". */
+function fmt(value: number, digits = 2): string {
+  if (!Number.isFinite(value)) return String(value)
+  const text = value.toFixed(digits).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')
+  return text === '-0' ? '0' : text
+}
+
+/** A complex number a + bi for reading, e.g. "0.1 + 0.38i", "-0.5i", "1". */
+function cfmt(re: number, im: number, digits = 2): string {
+  const a = fmt(re, digits)
+  const b = fmt(Math.abs(im), digits)
+  if (b === '0') return a
+  const bi = `${b === '1' ? '' : b}i`
+  if (a === '0') return im < 0 ? `-${bi}` : bi
+  return `${a} ${im < 0 ? '-' : '+'} ${bi}`
+}
+
+// Long decimals the code didn't round (0.8447492164758734) are cut to two places wherever shown.
+const roundLong = (text: string) => text.replace(/-?\d+\.\d{4,}/g, (n) => fmt(+n))
+
 /** Text with $...$ maths typeset, as HTML. */
 function texHtml(text: string): string {
-  return String(text)
+  return roundLong(String(text))
     .split(/(\$[^$]+\$)/)
     .map((part) =>
       /^\$[^$]+\$$/.test(part)
@@ -68,6 +88,53 @@ function texHtml(text: string): string {
         : part.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!),
     )
     .join('')
+}
+
+// Axis labels are set in KaTeX's font, so they read like the maths around them.
+const MATH_FONT = "KaTeX_Main, 'Latin Modern Roman', 'Times New Roman', serif"
+
+/**
+ * Typeset the $maths$ in a chart's text. SVG text can't hold KaTeX, so each such label is hidden
+ * and the typeset maths laid over it, lined up the same way; legends and other HTML get it
+ * in place. Runs once the chart is on the page, where its text can be measured.
+ */
+function typeset(root: Element) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const found: Text[] = []
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const inside = node.parentElement
+    if (inside && !inside.closest('svg, .katex, .leq-tex') && /\$[^$]+\$/.test((node as Text).data)) found.push(node as Text)
+  }
+  for (const node of found) {
+    const span = document.createElement('span')
+    span.innerHTML = texHtml(node.data)
+    node.replaceWith(span)
+  }
+  const box = root.closest('.leq-chart') ?? root.querySelector('.leq-chart')
+  if (!box) return
+  box.querySelectorAll(':scope > .leq-tex').forEach((old) => old.remove())
+  const frame = box.getBoundingClientRect()
+  for (const text of box.querySelectorAll('svg text')) {
+    const source = text.textContent ?? ''
+    if (!/\$[^$]+\$/.test(source)) continue
+    const style = getComputedStyle(text)
+    const rect = text.getBoundingClientRect()
+    const anchor = style.textAnchor
+    const turned = /rotate/.test(text.getAttribute('transform') ?? '') || rect.height > rect.width * 2
+    const tex = document.createElement('div')
+    tex.className = 'leq-tex'
+    tex.innerHTML = texHtml(source)
+    tex.style.fontSize = style.fontSize
+    if (text.closest('[aria-label$="-axis label"]')) tex.style.fontFamily = MATH_FONT
+    tex.style.color = style.fill && style.fill !== 'none' ? style.fill : theme.text
+    const x = anchor === 'middle' || turned ? (rect.left + rect.right) / 2 : anchor === 'end' ? rect.right : rect.left
+    tex.style.left = `${x - frame.left}px`
+    tex.style.top = `${(rect.top + rect.bottom) / 2 - frame.top}px`
+    const shift = anchor === 'middle' || turned ? '-50%' : anchor === 'end' ? '-100%' : '0'
+    tex.style.transform = `translate(${shift}, -50%)${turned ? ' rotate(-90deg)' : ''}`
+    text.setAttribute('opacity', '0')
+    box.append(tex)
+  }
 }
 
 // ---- Layout -------------------------------------------------------------------------------
@@ -78,7 +145,7 @@ style.textContent = `
   html, body { margin: 0; background: ${theme.surface}; color: ${theme.text}; font: 14px/1.45 ${theme.font}; }
   body { padding: 0; overflow: hidden; }
   .katex { font-size: 1.08em; }
-  #leq-controls { display: grid; grid-template-columns: repeat(3, auto); justify-content: center; align-items: center; gap: 8px 10px; margin: 12px 0 2px; }
+  #leq-controls { display: grid; grid-template-columns: repeat(3, auto); justify-content: center; align-items: center; gap: 8px 10px; margin: 14px 0 2px; padding-top: 14px; border-top: 1px solid ${theme.border}; }
   #leq-controls:empty { display: none; }
   .leq-control { display: contents; font-size: 13px; line-height: 1.2; }
   .leq-control > * { font-size: 13px; }
@@ -88,6 +155,16 @@ style.textContent = `
   .leq-control input[type=range] { width: 140px; margin: 0; accent-color: ${theme.accent}; }
   .leq-control input[type=checkbox] { accent-color: ${theme.accent}; }
   .leq-control select { font: inherit; color: inherit; background: ${theme.surface}; border: 1px solid ${theme.border}; border-radius: 6px; padding: 1px 4px; }
+  .leq-field { display: inline-flex; align-items: center; gap: 6px; }
+  .leq-play { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 1px solid ${theme.border}; border-radius: 50%; background: ${theme.surface}; color: ${theme.text}; cursor: pointer; }
+  .leq-play:hover, .leq-button:hover, .leq-choice button:hover { background: ${theme.background}; }
+  .leq-buttons { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
+  .leq-button { font: 13px ${theme.font}; color: ${theme.text}; background: ${theme.surface}; border: 1px solid ${theme.border}; border-radius: 6px; padding: 3px 12px; cursor: pointer; }
+  .leq-choice { display: inline-flex; border: 1px solid ${theme.border}; border-radius: 6px; overflow: hidden; }
+  .leq-choice button { font: 13px ${theme.font}; color: ${theme.text}; background: ${theme.surface}; border: none; padding: 3px 10px; cursor: pointer; }
+  .leq-choice button + button { border-left: 1px solid ${theme.border}; }
+  .leq-choice button[aria-checked=true] { background: color-mix(in srgb, ${theme.accent} 16%, ${theme.surface}); font-weight: 600; }
+  button:focus-visible { outline: 2px solid ${theme.accent}; outline-offset: 1px; }
   .leq-value { min-width: 2.8em; color: ${theme.muted}; font-variant-numeric: tabular-nums; }
   .leq-slot { display: flex; justify-content: center; }
   .leq-slot + .leq-slot { margin-top: 12px; }
@@ -95,16 +172,48 @@ style.textContent = `
   .leq-scene { position: relative; border-radius: 8px; cursor: grab; touch-action: none; }
   .leq-scene:active { cursor: grabbing; }
   .leq-label { color: ${theme.text}; font-size: 13px; pointer-events: none; white-space: nowrap; }
+  .leq-chart { position: relative; }
+  [aria-label$="-axis label"] text { font-family: ${MATH_FONT}; font-size: 14px; }
+  .leq-tex { position: absolute; pointer-events: none; white-space: nowrap; line-height: 1; }
+  .leq-tex .katex { font-size: 1.1em; }
   .leq-error { color: ${theme.muted}; font-size: 13px; padding: 4px 0; }
   svg { overflow: visible; }
   figure { margin: 0; }
+  @media (min-width: 440px) {
+    body.leq-right { display: flex; align-items: stretch; }
+    body.leq-right #leq-main { flex: 1; min-width: 0; }
+    body.leq-right #leq-controls { grid-template-columns: auto auto; align-content: center; justify-content: start;
+      margin: 0 0 0 16px; padding: 0 0 0 16px; border-top: none; border-left: 1px solid ${theme.border}; }
+    body.leq-right #leq-controls:empty { display: none; }
+    body.leq-right .leq-name { justify-self: start; grid-column: 1 / -1; }
+    body.leq-right .leq-control input[type=range] { width: 120px; }
+    body.leq-right .leq-control > :last-child:nth-child(2) { grid-column: 1 / -1; }
+  }
   [aria-label="tip"] { fill: ${theme.surface}; stroke: ${theme.border}; }
 `
 document.head.append(style)
 const controlsRow = document.createElement('div')
 controlsRow.id = 'leq-controls'
 const output = document.createElement('div')
-document.body.append(output, controlsRow)
+// Readouts (leq.note) sit under the drawing and above the controls, whenever they are made.
+const notes = document.createElement('div')
+// The drawing and its readouts, beside or above the controls (see layout).
+const main = document.createElement('div')
+main.id = 'leq-main'
+main.append(output, notes)
+document.body.append(main, controlsRow)
+
+/** How wide the drawing may be: the frame's width, less the controls when they sit beside it. */
+const drawWidth = () => Math.max(240, main.clientWidth)
+
+/**
+ * Where the controls go: 'bottom' (under the drawing, the default) or 'right' (in a column
+ * beside it, for a tall drawing such as a 3D view). A narrow frame always has them below.
+ */
+function layout(where: 'bottom' | 'right' = 'bottom') {
+  document.body.classList.toggle('leq-right', where === 'right')
+  dispatchEvent(new Event('resize'))
+}
 
 function slot(): HTMLElement {
   const div = document.createElement('div')
@@ -128,10 +237,25 @@ function redraw() {
   })
 }
 
-type SliderOptions = { label?: string; min?: number; max?: number; step?: number; value?: number; format?: (v: number) => string }
+type SliderOptions = {
+  label?: string
+  min?: number
+  max?: number
+  step?: number
+  value?: number
+  format?: (v: number) => string
+  /** A play button that sweeps the value from min to max, over and over. */
+  play?: boolean
+  /** Seconds one sweep takes. */
+  duration?: number
+}
+
+const PLAY_ICON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>'
+const PAUSE_ICON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 2.5h3v11H4zM9 2.5h3v11H9z" fill="currentColor"/></svg>'
 
 function control(label: string | undefined, input: HTMLElement, readout?: HTMLElement) {
-  const wrap = document.createElement('label')
+  // A label forwards clicks to its first button, which would press a play button or option twice.
+  const wrap = document.createElement(input instanceof HTMLInputElement || input instanceof HTMLSelectElement ? 'label' : 'div')
   wrap.className = 'leq-control'
   if (label) {
     const name = document.createElement('span')
@@ -142,9 +266,10 @@ function control(label: string | undefined, input: HTMLElement, readout?: HTMLEl
   wrap.append(input)
   if (readout) wrap.append(readout)
   controlsRow.append(wrap)
+  if (buttonRow) controlsRow.append(buttonRow)
 }
 
-function slider({ label, min = 0, max = 1, step, value, format }: SliderOptions = {}) {
+function slider({ label, min = 0, max = 1, step, value, format, play = false, duration = 4 }: SliderOptions = {}) {
   const input = document.createElement('input')
   input.type = 'range'
   input.min = String(min)
@@ -153,14 +278,57 @@ function slider({ label, min = 0, max = 1, step, value, format }: SliderOptions 
   input.value = String(value ?? min)
   const readout = document.createElement('span')
   readout.className = 'leq-value'
-  const show = () => (readout.textContent = format ? format(+input.value) : String(Math.round(+input.value * 100) / 100))
+  const show = () => (readout.textContent = format ? format(+input.value) : fmt(+input.value))
   show()
   input.addEventListener('input', () => {
+    stop()
     show()
     redraw()
   })
-  control(label, input, readout)
+  let playing = 0
+  let button: HTMLButtonElement | undefined
+  function stop() {
+    if (!playing) return
+    cancelAnimationFrame(playing)
+    playing = 0
+    if (button) (button.innerHTML = PLAY_ICON), button.setAttribute('aria-label', 'Play')
+  }
+  function start() {
+    let last = performance.now()
+    const tick = (now: number) => {
+      const span = max - min
+      let next = +input.value + (span * (now - last)) / 1000 / duration
+      last = now
+      if (next > max) next = min + ((next - min) % span)
+      input.value = String(next)
+      show()
+      redraw()
+      playing = requestAnimationFrame(tick)
+    }
+    playing = requestAnimationFrame(tick)
+    button!.innerHTML = PAUSE_ICON
+    button!.setAttribute('aria-label', 'Pause')
+  }
+  let field: HTMLElement = input
+  if (play) {
+    button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'leq-play'
+    button.innerHTML = PLAY_ICON
+    button.setAttribute('aria-label', 'Play')
+    button.addEventListener('click', (event) => {
+      event.preventDefault()
+      if (playing) stop()
+      else start()
+    })
+    field = document.createElement('span')
+    field.className = 'leq-field'
+    field.append(button, input)
+  }
+  control(label, field, readout)
   return {
+    play: () => button && !playing && start(),
+    pause: stop,
     get value() {
       return +input.value
     },
@@ -189,6 +357,67 @@ function toggle({ label, value = false }: { label?: string; value?: boolean } = 
   }
 }
 
+// Buttons share one row at the end of the controls.
+let buttonRow: HTMLElement | undefined
+
+/** A button that runs `onClick` (e.g. measure, reset, new sample), then redraws. */
+function button({ label, onClick }: { label: string; onClick: () => void }) {
+  if (!buttonRow) {
+    buttonRow = document.createElement('div')
+    buttonRow.className = 'leq-buttons'
+  }
+  controlsRow.append(buttonRow) // kept last, whatever comes after
+  const element = document.createElement('button')
+  element.type = 'button'
+  element.className = 'leq-button'
+  element.innerHTML = texHtml(label)
+  element.addEventListener('click', () => {
+    try {
+      onClick()
+    } catch (error) {
+      fail(error)
+    }
+    redraw()
+  })
+  buttonRow.append(element)
+  return element
+}
+
+/** A row of 2 to 5 options, one picked: quicker than a dropdown for a few choices. */
+function choice<T extends string>({ label, options, value }: { label?: string; options: T[]; value?: T }) {
+  let picked = value ?? options[0]
+  const group = document.createElement('span')
+  group.className = 'leq-choice'
+  group.setAttribute('role', 'radiogroup')
+  const items = options.map((option) => {
+    const item = document.createElement('button')
+    item.type = 'button'
+    item.setAttribute('role', 'radio')
+    item.innerHTML = texHtml(option)
+    item.addEventListener('click', (event) => {
+      event.preventDefault()
+      set(option)
+    })
+    group.append(item)
+    return item
+  })
+  function set(next: T) {
+    picked = next
+    items.forEach((item, i) => item.setAttribute('aria-checked', String(options[i] === picked)))
+    redraw()
+  }
+  items.forEach((item, i) => item.setAttribute('aria-checked', String(options[i] === picked)))
+  control(label, group)
+  return {
+    get value() {
+      return picked
+    },
+    set value(v: T) {
+      set(v)
+    },
+  }
+}
+
 function select<T extends string>({ label, options, value }: { label?: string; options: T[]; value?: T }) {
   const input = document.createElement('select')
   for (const option of options) input.append(new Option(option, option))
@@ -213,7 +442,10 @@ function draw(fn: () => Node | void) {
     try {
       drawing++
       const node = fn()
-      if (node instanceof Node) at.replaceChildren(node)
+      if (node instanceof Node) {
+        at.replaceChildren(node)
+        typeset(at)
+      }
     } catch (error) {
       fail(error)
     } finally {
@@ -229,7 +461,7 @@ function note(text = '') {
   const div = document.createElement('div')
   div.className = 'leq-note'
   div.innerHTML = texHtml(text)
-  output.append(div)
+  notes.append(div)
   return {
     element: div,
     set(next: string) {
@@ -238,14 +470,16 @@ function note(text = '') {
   }
 }
 
+// Charts are redrawn when the room for them changes (the frame resized, or the layout changed).
 let lastWidth = 0
 addEventListener('resize', () => {
-  if (Math.abs(innerWidth - lastWidth) > 4) {
-    lastWidth = innerWidth
+  const width = drawWidth()
+  if (Math.abs(width - lastWidth) > 4) {
+    lastWidth = width
     redraw()
   }
 })
-lastWidth = innerWidth
+lastWidth = drawWidth()
 
 // ---- 2D charts (Observable Plot) ------------------------------------------------------------
 
@@ -277,7 +511,7 @@ function plot(options: Record<string, unknown> = {}) {
   const color = (options.color ?? {}) as Record<string, unknown>
   const scheme = 'scheme' in color || 'range' in color || color.type === 'linear' || color.type === 'diverging'
   const chart = RawPlot.plot({
-    width: Math.max(240, document.body.clientWidth),
+    width: drawWidth(),
     height: 300,
     marginLeft: 48,
     marginRight: 24,
@@ -287,8 +521,14 @@ function plot(options: Record<string, unknown> = {}) {
     color: scheme ? color : { range: colors, ...color },
     style: { background: 'transparent', color: theme.text, fontFamily: theme.font, fontSize: '12px', overflow: 'visible', ...((options.style as object) ?? {}) },
   })
-  if (!drawing) slot().append(chart)
-  return chart
+  const box = document.createElement('div')
+  box.className = 'leq-chart'
+  box.append(chart)
+  if (!drawing) {
+    slot().append(box)
+    typeset(box)
+  }
+  return box
 }
 
 // ---- 3D scenes (three.js) -----------------------------------------------------------------
@@ -301,8 +541,9 @@ function scene3d({ height, camera: eye = [4.4, 1.6, 1.5], target = [0, 0, 0] }: 
   const box = document.createElement('div')
   box.className = 'leq-scene'
   slot().append(box)
-  const width = () => Math.max(240, document.body.clientWidth)
-  const tall = () => height ?? Math.min(360, Math.round(width() * 0.66))
+  const width = drawWidth
+  // Beside a column of controls the view is narrower, so it may be squarer.
+  const tall = () => height ?? Math.min(360, Math.round(width() * (document.body.classList.contains('leq-right') ? 0.85 : 0.66)))
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
   renderer.setPixelRatio(devicePixelRatio)
@@ -506,7 +747,7 @@ function scene3d({ height, camera: eye = [4.4, 1.6, 1.5], target = [0, 0, 0] }: 
 
 // ---- Running the model's code -------------------------------------------------------------
 
-const leq = { colors, theme, plot, slider, toggle, select, draw, note, scene3d, tex: texHtml }
+const leq = { colors, theme, plot, slider, toggle, select, choice, button, draw, note, scene3d, layout, fmt, cfmt, tex: texHtml }
 
 /** Runs a visual's code (the frame calls this), then tells the chat whether it drew. */
 function run(code: (leq: unknown, Plot: unknown, THREE: unknown, data: unknown) => void) {
@@ -519,7 +760,7 @@ function run(code: (leq: unknown, Plot: unknown, THREE: unknown, data: unknown) 
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
       if (failed) return
-      if (!output.childNodes.length && !controlsRow.childNodes.length) fail(new Error('The code drew nothing: show something with leq.draw, leq.plot or leq.scene3d.'))
+      if (!output.childNodes.length && !notes.childNodes.length && !controlsRow.childNodes.length) fail(new Error('The code drew nothing: show something with leq.draw, leq.plot or leq.scene3d.'))
       else tell({ kind: 'drawn' })
     }),
   )
