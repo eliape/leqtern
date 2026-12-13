@@ -92,6 +92,19 @@ body {
   background: var(--surface);
 }
 
+/* A button that reads as a link in running text, like "Undo" or "Show the original". */
+.link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.link:hover {
+  text-decoration: underline;
+}
+
 /*
  * The borderless button used across the app's chrome (sidebar, tab row, PDF
  * toolbar): no frame until hovered, like the sidebar's menu button.

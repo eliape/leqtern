@@ -1406,19 +1406,10 @@
     stroke-linejoin: round;
   }
   .branch-divider .link {
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--accent);
-    font: inherit;
-    cursor: pointer;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .branch-divider .link:hover {
-    text-decoration: underline;
   }
 
   /* Floats just above the selected text. */

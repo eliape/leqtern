@@ -1080,14 +1080,14 @@
         <div class="empty">
           <p>Open a PDF to start reading.</p>
           <button type="button" onclick={() => fileInput.click()}>Choose a file</button>
-          <p class="hint">or drop PDFs anywhere in this window, or <button type="button" class="inline-link" onclick={() => workspace.newNote()}>start a note</button></p>
+          <p class="hint">or drop PDFs anywhere in this window, or <button type="button" class="link" onclick={() => workspace.newNote()}>start a note</button></p>
         </div>
       {:else if !doc}
         <div class="empty">
           <p>Add a PDF to {workspace.activeTopic.name}.</p>
           <button type="button" onclick={() => fileInput.click()}>Choose a file</button>
           <p class="hint">Each PDF in a topic opens as a tab, so you can switch between them.</p>
-          <p class="hint">Or <button type="button" class="inline-link" onclick={() => workspace.newNote()}>start a note</button> to write in.</p>
+          <p class="hint">Or <button type="button" class="link" onclick={() => workspace.newNote()}>start a note</button> to write in.</p>
         </div>
       {/if}
       {#if dragging}
@@ -1124,17 +1124,6 @@
     pointer-events: none;
   }
 
-  .inline-link {
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--accent);
-    font: inherit;
-    cursor: pointer;
-  }
-  .inline-link:hover {
-    text-decoration: underline;
-  }
 
   .error {
     margin: 0;
