@@ -169,6 +169,16 @@ style.textContent = `
   .leq-error { color: ${theme.muted}; font-size: 13px; padding: 4px 0; }
   svg { overflow: visible; }
   figure { margin: 0; }
+  @media (min-width: 440px) {
+    body.leq-right { display: flex; align-items: stretch; }
+    body.leq-right #leq-main { flex: 1; min-width: 0; }
+    body.leq-right #leq-controls { grid-template-columns: auto auto; align-content: center; justify-content: start;
+      margin: 0 0 0 16px; padding: 0 0 0 16px; border-top: none; border-left: 1px solid ${theme.border}; }
+    body.leq-right #leq-controls:empty { display: none; }
+    body.leq-right .leq-name { justify-self: start; grid-column: 1 / -1; }
+    body.leq-right .leq-control input[type=range] { width: 120px; }
+    body.leq-right .leq-control > :last-child:nth-child(2) { grid-column: 1 / -1; }
+  }
   [aria-label="tip"] { fill: ${theme.surface}; stroke: ${theme.border}; }
 `
 document.head.append(style)
@@ -177,7 +187,23 @@ controlsRow.id = 'leq-controls'
 const output = document.createElement('div')
 // Readouts (leq.note) sit under the drawing and above the controls, whenever they are made.
 const notes = document.createElement('div')
-document.body.append(output, notes, controlsRow)
+// The drawing and its readouts, beside or above the controls (see layout).
+const main = document.createElement('div')
+main.id = 'leq-main'
+main.append(output, notes)
+document.body.append(main, controlsRow)
+
+/** How wide the drawing may be: the frame's width, less the controls when they sit beside it. */
+const drawWidth = () => Math.max(240, main.clientWidth)
+
+/**
+ * Where the controls go: 'bottom' (under the drawing, the default) or 'right' (in a column
+ * beside it, for a tall drawing such as a 3D view). A narrow frame always has them below.
+ */
+function layout(where: 'bottom' | 'right' = 'bottom') {
+  document.body.classList.toggle('leq-right', where === 'right')
+  dispatchEvent(new Event('resize'))
+}
 
 function slot(): HTMLElement {
   const div = document.createElement('div')
@@ -314,14 +340,16 @@ function note(text = '') {
   }
 }
 
+// Charts are redrawn when the room for them changes (the frame resized, or the layout changed).
 let lastWidth = 0
 addEventListener('resize', () => {
-  if (Math.abs(innerWidth - lastWidth) > 4) {
-    lastWidth = innerWidth
+  const width = drawWidth()
+  if (Math.abs(width - lastWidth) > 4) {
+    lastWidth = width
     redraw()
   }
 })
-lastWidth = innerWidth
+lastWidth = drawWidth()
 
 // ---- 2D charts (Observable Plot) ------------------------------------------------------------
 
@@ -353,7 +381,7 @@ function plot(options: Record<string, unknown> = {}) {
   const color = (options.color ?? {}) as Record<string, unknown>
   const scheme = 'scheme' in color || 'range' in color || color.type === 'linear' || color.type === 'diverging'
   const chart = RawPlot.plot({
-    width: Math.max(240, document.body.clientWidth),
+    width: drawWidth(),
     height: 300,
     marginLeft: 48,
     marginRight: 24,
@@ -383,8 +411,9 @@ function scene3d({ height, camera: eye = [4.4, 1.6, 1.5], target = [0, 0, 0] }: 
   const box = document.createElement('div')
   box.className = 'leq-scene'
   slot().append(box)
-  const width = () => Math.max(240, document.body.clientWidth)
-  const tall = () => height ?? Math.min(360, Math.round(width() * 0.66))
+  const width = drawWidth
+  // Beside a column of controls the view is narrower, so it may be squarer.
+  const tall = () => height ?? Math.min(360, Math.round(width() * (document.body.classList.contains('leq-right') ? 0.85 : 0.66)))
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
   renderer.setPixelRatio(devicePixelRatio)
@@ -588,7 +617,7 @@ function scene3d({ height, camera: eye = [4.4, 1.6, 1.5], target = [0, 0, 0] }: 
 
 // ---- Running the model's code -------------------------------------------------------------
 
-const leq = { colors, theme, plot, slider, toggle, select, draw, note, scene3d, fmt, cfmt, tex: texHtml }
+const leq = { colors, theme, plot, slider, toggle, select, draw, note, scene3d, layout, fmt, cfmt, tex: texHtml }
 
 /** Runs a visual's code (the frame calls this), then tells the chat whether it drew. */
 function run(code: (leq: unknown, Plot: unknown, THREE: unknown, data: unknown) => void) {
