@@ -1471,6 +1471,7 @@
     text-align: center;
     font-family: var(--wordmark-font);
     font-size: 3.25rem;
+    font-weight: 500;
     line-height: 1;
     letter-spacing: 0.01em;
     pointer-events: none;

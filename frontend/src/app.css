@@ -23,7 +23,7 @@
   --selected: color-mix(in srgb, var(--accent) 16%, var(--sidebar-bg));
   --radius: 0.5rem;
   /* The Leqtern wordmark (sidebar and the empty chat), bundled so it looks the same everywhere. */
-  --wordmark-font: 'Instrument Serif', 'Iowan Old Style', Georgia, serif;
+  --wordmark-font: 'EB Garamond', Garamond, 'Iowan Old Style', Georgia, serif;
   /* The row of tabs, and the chat panel's header beside it, are this tall (not counting their border). */
   --bar-height: 2.25rem;
   --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
