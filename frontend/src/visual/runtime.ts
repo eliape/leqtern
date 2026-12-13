@@ -90,7 +90,7 @@ function texHtml(text: string): string {
     .join('')
 }
 
-// Everything inside a visual is set in KaTeX's font, so it reads like the maths around it.
+// Axis labels are set in KaTeX's font, so they read like the maths around them.
 const MATH_FONT = "KaTeX_Main, 'Latin Modern Roman', 'Times New Roman', serif"
 
 /**
@@ -125,6 +125,7 @@ function typeset(root: Element) {
     tex.className = 'leq-tex'
     tex.innerHTML = texHtml(source)
     tex.style.fontSize = style.fontSize
+    if (text.closest('[aria-label$="-axis label"]')) tex.style.fontFamily = MATH_FONT
     tex.style.color = style.fill && style.fill !== 'none' ? style.fill : theme.text
     const x = anchor === 'middle' || turned ? (rect.left + rect.right) / 2 : anchor === 'end' ? rect.right : rect.left
     tex.style.left = `${x - frame.left}px`
@@ -141,13 +142,13 @@ function typeset(root: Element) {
 const style = document.createElement('style')
 style.textContent = `
   :root { color-scheme: ${theme.dark ? 'dark' : 'light'}; --plot-background: ${theme.surface}; }
-  html, body { margin: 0; background: ${theme.surface}; color: ${theme.text}; font: 15px/1.45 ${MATH_FONT}; }
+  html, body { margin: 0; background: ${theme.surface}; color: ${theme.text}; font: 14px/1.45 ${theme.font}; }
   body { padding: 0; overflow: hidden; }
   .katex { font-size: 1.08em; }
-  #leq-controls { font-family: ${theme.font}; display: grid; grid-template-columns: repeat(3, auto); justify-content: center; align-items: center; gap: 8px 10px; margin: 12px 0 2px; }
+  #leq-controls { display: grid; grid-template-columns: repeat(3, auto); justify-content: center; align-items: center; gap: 8px 10px; margin: 12px 0 2px; }
   #leq-controls:empty { display: none; }
   .leq-control { display: contents; font-size: 13px; line-height: 1.2; }
-  .leq-control > * { font-size: 13px; font-family: ${theme.font}; }
+  .leq-control > * { font-size: 13px; }
   .leq-name { justify-self: end; }
   .leq-control > :last-child:nth-child(2) { grid-column: span 2; justify-self: start; }
   .leq-control > :only-child { grid-column: 1 / -1; justify-self: center; }
@@ -160,10 +161,9 @@ style.textContent = `
   .leq-note { margin: 8px 0 0; text-align: center; }
   .leq-scene { position: relative; border-radius: 8px; cursor: grab; touch-action: none; }
   .leq-scene:active { cursor: grabbing; }
-  .leq-label { color: ${theme.text}; font-size: 14px; pointer-events: none; white-space: nowrap; }
+  .leq-label { color: ${theme.text}; font-size: 13px; pointer-events: none; white-space: nowrap; }
   .leq-chart { position: relative; }
-  [class*="-swatches"] { font: 13px ${MATH_FONT} !important; color: ${theme.text} !important; }
-  [class*="-swatches"] svg { margin-right: 6px; }
+  [aria-label$="-axis label"] text { font-family: ${MATH_FONT}; font-size: 14px; }
   .leq-tex { position: absolute; pointer-events: none; white-space: nowrap; line-height: 1; }
   .leq-tex .katex { font-size: 1.1em; }
   .leq-error { color: ${theme.muted}; font-size: 13px; padding: 4px 0; }
@@ -361,7 +361,7 @@ function plot(options: Record<string, unknown> = {}) {
     grid: true,
     ...options,
     color: scheme ? color : { range: colors, ...color },
-    style: { background: 'transparent', color: theme.text, fontFamily: MATH_FONT, fontSize: '13px', overflow: 'visible', ...((options.style as object) ?? {}) },
+    style: { background: 'transparent', color: theme.text, fontFamily: theme.font, fontSize: '12px', overflow: 'visible', ...((options.style as object) ?? {}) },
   })
   const box = document.createElement('div')
   box.className = 'leq-chart'
