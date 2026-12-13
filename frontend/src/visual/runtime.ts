@@ -103,7 +103,7 @@ function typeset(root: Element) {
   const found: Text[] = []
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const inside = node.parentElement
-    if (inside && !inside.closest('svg, .katex, .leq-tex') && /\$[^$]+\$/.test(node.data)) found.push(node as Text)
+    if (inside && !inside.closest('svg, .katex, .leq-tex') && /\$[^$]+\$/.test((node as Text).data)) found.push(node as Text)
   }
   for (const node of found) {
     const span = document.createElement('span')
