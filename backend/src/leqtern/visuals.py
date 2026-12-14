@@ -91,6 +91,14 @@ VISUAL_TOOL: dict[str, Any] = {
     },
 }
 
+
+def without_data_file(spec: dict[str, Any]) -> dict[str, Any]:
+    """The tool for answers that run no code: the data goes in the call itself."""
+    schema = spec["input_schema"]
+    properties = {k: v for k, v in schema["properties"].items() if k != "data_file"}
+    return {**spec, "input_schema": {**schema, "properties": properties}}
+
+
 # The step shown while the model writes a visual.
 VISUAL_STEP = "Drawing a visual"
 

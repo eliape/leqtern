@@ -360,6 +360,10 @@ async def test_a_sign_in_problem_says_how_to_sign_in(fake_sdk) -> None:
 
 def test_llm_mode_picks_the_way_in() -> None:
     assert isinstance(make_llm(Settings(anthropic_api_key="k")), ApiLLM)
+    # Code execution is off unless CODE_EXECUTION turns it on.
+    assert not make_llm(Settings(anthropic_api_key="k")).code_execution  # type: ignore[union-attr]
+    on = make_llm(Settings(anthropic_api_key="k", code_execution=True))
+    assert on.code_execution  # type: ignore[union-attr]
     assert make_llm(Settings(anthropic_api_key=None)) is None
     chosen = make_llm(Settings(llm_mode="subscription", anthropic_api_key=None))
     assert isinstance(chosen, SubscriptionLLM)
@@ -371,11 +375,19 @@ async def test_without_code_execution_the_bot_is_not_told_about_the_sandbox(tmp_
 
     from leqtern.ask import AskRequest, Turn, stream_answer
     from leqtern.tools import Toolbox
+    from leqtern.visuals import Visuals
 
     llm = FakeAnswerClient([([api_text("Hi.")], "end_turn")])
     llm.code_execution = False
     request = AskRequest(topic="T", docs=[], messages=[Turn(role="user", text="Plot sin")])
-    [e async for e in stream_answer(llm, request, Toolbox(None, []), None)]  # type: ignore[arg-type]
+    visuals = Visuals(tmp_path / "visuals")
+    toolbox = Toolbox(None, [])  # type: ignore[arg-type]
+    [e async for e in stream_answer(llm, request, toolbox, None, visuals=visuals)]
     prompt = llm.requests[0]["system"][0]["text"]
     assert "Running code" not in prompt and "matplotlib" not in prompt
     assert "show_visual" in prompt
+    # Nor given the sandbox, or a visual's data from files its code saved.
+    tools = llm.requests[0]["tools"]
+    assert not any(t.get("type", "").startswith("code_execution") for t in tools)
+    [visual] = [t for t in tools if t.get("name") == "show_visual"]
+    assert "data_file" not in visual["input_schema"]["properties"]

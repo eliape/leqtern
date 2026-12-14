@@ -9,13 +9,13 @@ LLM_MODES = ("api", "subscription")
 
 
 @cache
-def _api(api_key: str) -> LLM:
+def _api(api_key: str, code_execution: bool) -> LLM:
     import anthropic
 
     from .api import ApiLLM
 
     # One client per key, so questions reuse its connections instead of opening new ones.
-    return ApiLLM(anthropic.AsyncAnthropic(api_key=api_key))
+    return ApiLLM(anthropic.AsyncAnthropic(api_key=api_key), code_execution=code_execution)
 
 
 @cache
@@ -31,4 +31,4 @@ def make_llm(settings: Settings) -> LLM | None:
         return _subscription()
     if not settings.anthropic_api_key:
         return None
-    return _api(settings.anthropic_api_key)
+    return _api(settings.anthropic_api_key, settings.code_execution)

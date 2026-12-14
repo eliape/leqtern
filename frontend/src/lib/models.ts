@@ -6,17 +6,20 @@ export const MODELS = [
 
 export type ModelId = (typeof MODELS)[number]['id']
 
-const KEY = 'leqtern.model'
-// Where the pick was kept before the app was renamed; read once if there is nothing newer.
-const OLD_KEY = 'doc-digest.model'
+/** Sonnet answers for well under half what Opus costs; Opus stays a pick away in the menu. */
+export const DEFAULT_MODEL: ModelId = 'claude-sonnet-5-5'
 
-/** The model picked last time in this browser, or the first one. */
+// Named anew when Sonnet became the default (December 2026), so a pick of Opus from before
+// doesn't carry over: the app starts on Sonnet once, and picks from then on are remembered.
+const KEY = 'leqtern.answerModel'
+
+/** The model picked last time in this browser, or the default. */
 export function savedModel(): ModelId {
   try {
-    const id = localStorage.getItem(KEY) ?? localStorage.getItem(OLD_KEY)
-    return MODELS.find((m) => m.id === id)?.id ?? MODELS[0].id
+    const id = localStorage.getItem(KEY)
+    return MODELS.find((m) => m.id === id)?.id ?? DEFAULT_MODEL
   } catch {
-    return MODELS[0].id
+    return DEFAULT_MODEL
   }
 }
 

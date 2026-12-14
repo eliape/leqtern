@@ -1881,7 +1881,7 @@ describe('Settings in the saved workspace', () => {
     const ws = new Workspace()
     ws.setIndexTitles(false)
     const saved = JSON.parse(JSON.stringify(ws.snapshot()))
-    expect(saved.settings).toMatchObject({ model: 'claude-sonnet-5-5', theme: 'dark', hideQuizChoices: false, sourceNames: 'file' })
+    expect(saved.settings).toMatchObject({ answerModel: 'claude-sonnet-5-5', theme: 'dark', hideQuizChoices: false, sourceNames: 'file' })
 
     // Another browser, with its own picks, takes the saved ones.
     setModel('claude-opus-5-5')
@@ -1897,5 +1897,13 @@ describe('Settings in the saved workspace', () => {
     expect(other.indexTitles).toBe(false)
     setTheme('system')
     setHideQuizChoices(true)
+  })
+
+  it('leaves out a model saved before Sonnet became the default', async () => {
+    const { settings, setModel } = await import('./settings.svelte')
+    setModel('claude-sonnet-5-5')
+    const ws = new Workspace()
+    ws.restore({ ...JSON.parse(JSON.stringify(ws.snapshot())), settings: { model: 'claude-opus-5-5' } })
+    expect(settings.model).toBe('claude-sonnet-5-5')
   })
 })

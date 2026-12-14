@@ -193,7 +193,7 @@ describe('ChatPanel', () => {
     expect(items.every((i) => !i.querySelector('svg'))).toBe(true)
     await fireEvent.click(items[1])
     expect(workspace.answerModel).toBe('claude-sonnet-5-5')
-    expect(localStorage.getItem('leqtern.model')).toBe('claude-sonnet-5-5')
+    expect(localStorage.getItem('leqtern.answerModel')).toBe('claude-sonnet-5-5')
     expect(panel.getByRole('button', { name: 'Model: Sonnet 5.5' })).toBeInTheDocument()
     // The cursor goes back to the question box, so Enter sends instead of reopening the menu,
     // even when the pick leaves the model as it was.
@@ -201,7 +201,7 @@ describe('ChatPanel', () => {
     await fireEvent.click(panel.getByRole('button', { name: 'Model: Sonnet 5.5' }))
     await fireEvent.click(within(panel.getByRole('menu', { name: 'Model' })).getAllByRole('menuitemradio')[1])
     expect(panel.getByLabelText('Ask a question')).toHaveFocus()
-    localStorage.removeItem('doc-digest.model')
+    localStorage.removeItem('leqtern.answerModel')
   })
 
   it('marks the model’s Socratic questions and tints the question box, but not the reader’s messages', async () => {

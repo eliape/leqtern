@@ -21,8 +21,12 @@ class Settings(BaseSettings):
     # Where uploaded PDFs, their indexes and the usage log are kept. A relative path is taken
     # from the backend folder.
     data_dir: Path = Path("data")
-    # The model that answers questions. claude-sonnet-5-5 costs about half as much.
-    answer_model: str = "claude-opus-5-5"
+    # The model that answers questions when the chat names none. claude-opus-5-5 writes
+    # slightly better maths and costs over twice as much.
+    answer_model: str = "claude-sonnet-5-5"
+    # Whether answers may run Python in Anthropic's sandbox (api mode only). Off by default: it
+    # was hardly used, and the tool's own instructions add to every question's prompt.
+    code_execution: bool = False
     # Whether flashcard duplicates are also found by meaning, with a local embedding model
     # (needs the optional "embeddings" extra: uv sync --extra embeddings).
     embeddings: bool = True

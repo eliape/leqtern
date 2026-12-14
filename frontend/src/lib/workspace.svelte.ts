@@ -1373,7 +1373,7 @@ export class Workspace {
       ...(this.about.trim() && { about: this.about }),
       settings: {
         theme: settings.theme,
-        model: settings.model,
+        answerModel: settings.model,
         effort: settings.effort,
         zoomFollowsChat: settings.zoomFollowsChat,
         hideQuizChoices: quizMask.hideChoices,

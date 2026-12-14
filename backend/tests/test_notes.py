@@ -187,6 +187,35 @@ async def test_an_edit_reaches_the_chat_and_the_model_hears_back(toolbox, tmp_pa
     assert result["content"].startswith("Edited Formula sheet")
 
 
+async def test_a_later_round_stays_within_the_four_cache_points(toolbox) -> None:
+    client = FakeAnswerClient(
+        [
+            (
+                [tool_use("t1", "edit_note", {"action": "append", "doc": "D1", "text": "## Z"})],
+                "tool_use",
+            ),
+            ([text("Added a Z section.")], "end_turn"),
+        ]
+    )
+    request = AskRequest(
+        topic="Signals",
+        messages=[
+            Turn(role="user", text="What is Z?"),
+            Turn(role="assistant", text="A transform."),
+            Turn(role="user", text="Add Z to my sheet"),
+        ],
+    )
+    [e async for e in stream_answer(client, request, toolbox)]
+
+    def points(sent: dict) -> int:
+        blocks = [*sent["system"], *(b for m in sent["messages"] for b in m["content"])]
+        marked = sum(1 for b in blocks if isinstance(b, dict) and "cache_control" in b)
+        return marked + ("cache_control" in sent)
+
+    # The shared instructions, the topic and the history; later rounds also cache the round.
+    assert [points(r) for r in client.requests] == [3, 4]
+
+
 def test_a_question_in_a_note_names_its_section() -> None:
     context = Context(
         doc_id="n123",
