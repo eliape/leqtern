@@ -621,20 +621,35 @@ for (const name of [...STROKED, ...FILLED]) {
 }
 
 /** Plot.plot with the app's look: its font and colours, the chart as wide as the frame. */
+const MAX_SQUARE = 380
+
 function plot(options: Record<string, unknown> = {}) {
   const color = (options.color ?? {}) as Record<string, unknown>
   const scheme = 'scheme' in color || 'range' in color || color.type === 'linear' || color.type === 'diverging'
-  const chart = RawPlot.plot({
-    width: drawWidth(),
-    height: 300,
-    marginLeft: 48,
-    marginRight: 24,
-    marginBottom: 40,
-    grid: true,
-    ...options,
-    color: scheme ? color : { range: colors, ...color },
-    style: { background: 'transparent', color: theme.text, fontFamily: theme.font, fontSize: '12px', overflow: 'visible', ...((options.style as object) ?? {}) },
-  })
+  // aspectRatio (1 = one unit is as long on x as on y) sets the height from the width, so the
+  // default height is left out; a chart that would come out too tall is drawn narrower instead.
+  const fixed = options.aspectRatio != null && options.height == null
+  const draw = (width: number) =>
+    RawPlot.plot({
+      width,
+      ...(!fixed && { height: 300 }),
+      marginLeft: 48,
+      marginRight: 24,
+      marginBottom: 40,
+      grid: true,
+      ...options,
+      color: scheme ? color : { range: colors, ...color },
+      style: { background: 'transparent', color: theme.text, fontFamily: theme.font, fontSize: '12px', overflow: 'visible', ...((options.style as object) ?? {}) },
+    })
+  const width = drawWidth()
+  let chart = draw(width)
+  const tall = fixed ? Number(chart.getAttribute?.('height') ?? (chart.querySelector?.('svg') as SVGElement | null)?.getAttribute('height')) : 0
+  if (tall > MAX_SQUARE) {
+    // The plot area shrinks in both directions alike; the margins stay.
+    const across = 72
+    const down = 60
+    chart = draw(Math.max(200, Math.round(across + ((width - across) * (MAX_SQUARE - down)) / (tall - down))))
+  }
   const box = document.createElement('div')
   box.className = 'leq-chart'
   box.append(chart)

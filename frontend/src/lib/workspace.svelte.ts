@@ -27,7 +27,7 @@ import {
   uploadDoc,
 } from './api'
 import type { PageContext } from './context'
-import { CODE_STEP, noteStep } from './steps'
+import { CODE_STEP, VISUAL_STEP, noteStep } from './steps'
 import { dropVisual } from './markdown'
 import { MAX_PASTED, type PastedImage } from './pasted'
 import { type FlashcardRequest, forgetDeck } from './flashcards'
@@ -974,7 +974,12 @@ export class Workspace {
           if (event.type === 'hints') answer.hints = { items: event.hints, revealed: 0, solution: event.solution }
           else if (event.type === 'quiz') answer.quiz = { ...event.quiz, picked: event.quiz.questions.map(() => null) }
           else if (event.type === 'text') answer.text += event.text
-          else if (event.type === 'drop_visual') answer.text = dropVisual(answer.text, event.id)
+          else if (event.type === 'drop_visual') {
+            // A visual that failed to draw goes, with its step: the retry gets a step of its own.
+            answer.text = dropVisual(answer.text, event.id)
+            const at = answer.steps?.lastIndexOf(VISUAL_STEP) ?? -1
+            if (at >= 0) answer.steps = answer.steps!.filter((_, k) => k !== at)
+          }
           else if (event.type === 'note') {
             // The edit's row takes the place of the step that said it was being written.
             // Edits arrive in the order they were written, so each takes the earliest such step.

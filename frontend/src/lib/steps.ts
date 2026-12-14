@@ -3,6 +3,9 @@ import type { Cite } from './markdown'
 /** The step the backend sends when the model starts running code; its code runs follow it. */
 export const CODE_STEP = 'Running code'
 
+/** The step the backend sends while the model writes a visual. */
+export const VISUAL_STEP = 'Drawing a visual'
+
 /**
  * Steps the backend names while they run ("Writing a quiz"), with the words to show once
  * they are done. Lookups arrive already done ("Searched for …") and are shown as they are.
@@ -11,7 +14,7 @@ const PAST: Record<string, string> = {
   'Writing a quiz': 'Wrote a quiz',
   'Checking for duplicates': 'Checked for duplicates',
   [CODE_STEP]: 'Ran code',
-  'Drawing a visual': 'Drew a visual',
+  [VISUAL_STEP]: 'Drew a visual',
 }
 
 /**
