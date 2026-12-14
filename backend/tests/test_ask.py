@@ -532,9 +532,11 @@ def test_the_readers_instructions_come_between_the_fixed_prompt_and_the_topic() 
     fixed, own, topic = system_blocks("T", " Answer in Swedish. ")
     assert fixed["text"] == SYSTEM_PROMPT
     assert "<reader_instructions>\nAnswer in Swedish.\n</reader_instructions>" in own["text"]
-    # One breakpoint at the end caches all three.
-    assert "cache_control" not in own
+    # Two cache points: after what every topic shares, and after the topic.
+    assert "cache_control" not in fixed
+    assert own["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
     assert topic["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
+    assert system_blocks("T")[0]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
 
 
 def test_what_the_reader_wrote_about_themselves_comes_before_their_instructions() -> None:

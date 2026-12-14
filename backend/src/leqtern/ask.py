@@ -44,10 +44,11 @@ from .tools import (
     writing_step,
 )
 from .usage import UsageLog, call_from_response
-from .visuals import VISUAL_TOOL, Visuals, visual_preview, visual_tool_run
+from .visuals import VISUAL_TOOL, Visuals, visual_preview, visual_tool_run, without_data_file
 
-# The default answering model; ANSWER_MODEL in backend/.env overrides it.
-MODEL = "claude-opus-5-5"
+# The default answering model; ANSWER_MODEL in backend/.env overrides it. Sonnet costs well
+# under half what Opus does a question (2.7 against 6.5 cents in December 2026).
+MODEL = "claude-sonnet-5-5"
 # Low effort keeps thinking and lookups short, which is most of what an answer costs.
 # The reader can raise it in the chat.
 EFFORT = "low"
@@ -567,12 +568,17 @@ def system_blocks(
         about.append(typed_setting(typed_share))
     if earlier_work.strip():
         about.append(EARLIER_WORK.format(earlier_work.strip()))
-    return [
+    fixed = [
         {"type": "text", "text": SYSTEM_PROMPT},
         *([{"type": "text", "text": ABOUT_READER.format(reader)}] if reader else []),
         *([{"type": "text", "text": READER_INSTRUCTIONS.format(own)}] if own else []),
-        {"type": "text", "text": "\n\n".join(about), "cache_control": {**cache}},
     ]
+    # Two cache points: one after what every topic shares, one after the topic. The topic's
+    # part changes when a source is added or renamed or the register's summary changes (on
+    # leaving a discussion); the next question then rewrites only that part and the chat,
+    # not the whole prompt.
+    fixed[-1] = {**fixed[-1], "cache_control": {**cache}}
+    return [*fixed, {"type": "text", "text": "\n\n".join(about), "cache_control": {**cache}}]
 
 
 def request_system(
@@ -800,7 +806,9 @@ async def stream_answer(
     socratic = bool(request.messages) and request.messages[-1].mode == "socratic"
     # JSON files the model's code saves, by name, for its visuals to show.
     outputs: dict[str, Any] = {}
-    tools = answer_tools(toolbox, socratic, request.typed_share, visuals, outputs)
+    tools = answer_tools(
+        toolbox, socratic, request.typed_share, visuals, outputs, code=llm.code_execution
+    )
     parts = (
         question_parts(messages[-1]["content"], map=[topic_map], notes=[notes])
         if messages and messages[-1]["role"] == "user"
@@ -857,9 +865,10 @@ async def stream_answer(
     }
 
 
-def visual_tool(visuals: Visuals, outputs: dict[str, Any] | None) -> Tool:
+def visual_tool(visuals: Visuals, outputs: dict[str, Any] | None, code: bool = True) -> Tool:
     run = visual_tool_run(visuals, {} if outputs is None else outputs)
-    return Tool(VISUAL_TOOL, run, preview=visual_preview, card="visual")
+    spec = VISUAL_TOOL if code else without_data_file(VISUAL_TOOL)
+    return Tool(spec, run, preview=visual_preview, card="visual")
 
 
 def answer_tools(
@@ -868,11 +877,13 @@ def answer_tools(
     typed_share: float,
     visuals: Visuals | None = None,
     outputs: dict[str, Any] | None = None,
+    code: bool = True,
 ) -> list[Tool]:
     """
     The tools an answer can use: lookups (when the topic has documents), hints, quizzes,
-    visuals (given where to keep them) and, when the topic has notes, editing them. Hints or a
-    quiz that give their answer away are sent back once to be rewritten.
+    visuals (given where to keep them; reading data the model's code saved only with `code`)
+    and, when the topic has notes, editing them. Hints or a quiz that give their answer away
+    are sent back once to be rewritten.
     """
     sent_back: set[str] = set()
 
@@ -939,5 +950,5 @@ def answer_tools(
         Tool(HINTS_TOOL, show_hints),
         Tool(QUIZ_TOOL, make_quiz, preview=writing_quiz, card="quiz"),
         *([Tool(EDIT_NOTE_TOOL, edit_note, preview=writing_note)] if toolbox.notes else []),
-        *([visual_tool(visuals, outputs)] if visuals else []),
+        *([visual_tool(visuals, outputs, code)] if visuals else []),
     ]

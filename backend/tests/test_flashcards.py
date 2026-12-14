@@ -591,6 +591,6 @@ def test_making_cards_streams_its_result(services, monkeypatch) -> None:
     response = client.post("/api/topics/t1/flashcards", json=body)
     lines = [json.loads(line) for line in response.text.splitlines()]
     assert [e["type"] for e in lines] == ["step", "result"]
-    assert lines[-1]["model"] == "claude-opus-5-5"
+    assert lines[-1]["model"] == main.get_settings().answer_model
     wrong = client.post("/api/topics/t2/flashcards", json=body)
     assert wrong.status_code == 422

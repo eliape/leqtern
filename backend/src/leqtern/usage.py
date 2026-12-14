@@ -13,12 +13,12 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# List prices in dollars per million tokens (Claude API, October 2026). Cache writes
+# List prices in dollars per million tokens (Claude API, December 2026). Cache writes
 # are 1.25x input for the 5-minute cache and 2x for the 1-hour one.
 # Haiku 5.5 costs 5x more for prompts over 100K tokens; indexing stays under that.
 PRICES: dict[str, dict[str, float]] = {
     "claude-opus-5-5": {"input": 4.00, "output": 20.00, "cache_read": 0.20},
-    "claude-sonnet-5-5": {"input": 2.00, "output": 10.00, "cache_read": 0.20},
+    "claude-sonnet-5-5": {"input": 2.00, "output": 10.00, "cache_read": 0.10},
     "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cache_read": 0.01},
 }
 # What writing a token to the cache costs, as a multiple of the input price.

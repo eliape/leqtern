@@ -118,10 +118,11 @@ def finished(results: list[dict[str, Any]]) -> bool:
 class ApiLLM:
     mode = "api"
     billed = "api"
-    code_execution = True
 
-    def __init__(self, client: Any) -> None:
+    def __init__(self, client: Any, code_execution: bool = True) -> None:
         self.client = client
+        # Whether answers get Anthropic's code execution tool (CODE_EXECUTION in backend/.env).
+        self.code_execution = code_execution
 
     async def parse(
         self,
@@ -203,7 +204,7 @@ class ApiLLM:
     ) -> AsyncIterator[Event]:
         client = self.client
         by_name = {t.name: t for t in tools}
-        specs = [*(t.spec for t in tools), CODE_TOOL]
+        specs = [*(t.spec for t in tools), *([CODE_TOOL] if self.code_execution else [])]
         began = time.monotonic()
         first_text: float | None = None
         # The sandbox the code runs in, kept for the rest of the answer once the model has used it.
