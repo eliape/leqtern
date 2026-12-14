@@ -620,6 +620,34 @@ for (const name of [...STROKED, ...FILLED]) {
   }
 }
 
+/** A round step (1, 2 or 5 times a power of ten) that cuts `span` into about `count` parts. */
+function niceStep(span: number, count = 6): number {
+  const raw = span / count
+  const power = 10 ** Math.floor(Math.log10(raw))
+  const unit = raw / power
+  return power * (unit < 1.5 ? 1 : unit < 3.5 ? 2 : unit < 7.5 ? 5 : 10)
+}
+
+/** x and y options with ticks at one shared step, for a chart drawn at one scale. */
+function sameTicks(chart: Element, options: Record<string, unknown>): Record<string, unknown> | undefined {
+  const x = (options.x ?? {}) as Record<string, unknown>
+  const y = (options.y ?? {}) as Record<string, unknown>
+  if (x.ticks != null || y.ticks != null || x.tickSpacing != null || y.tickSpacing != null) return undefined
+  const scale = (chart as unknown as { scale?: (name: string) => { type: string; domain: number[] } | undefined }).scale
+  const sx = scale?.call(chart, 'x')
+  const sy = scale?.call(chart, 'y')
+  if (!sx || !sy || sx.type !== 'linear' || sy.type !== 'linear') return undefined
+  const [x0, x1] = [Math.min(...sx.domain), Math.max(...sx.domain)]
+  const [y0, y1] = [Math.min(...sy.domain), Math.max(...sy.domain)]
+  const step = niceStep(Math.max(x1 - x0, y1 - y0))
+  const along = (lo: number, hi: number) => {
+    const out: number[] = []
+    for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi + step * 1e-9; k++) out.push(+(k * step).toPrecision(12))
+    return out
+  }
+  return { x: { ...x, ticks: along(x0, x1) }, y: { ...y, ticks: along(y0, y1) } }
+}
+
 /** Plot.plot with the app's look: its font and colours, the chart as wide as the frame. */
 const MAX_SQUARE = 380
 
@@ -629,6 +657,7 @@ function plot(options: Record<string, unknown> = {}) {
   // aspectRatio (1 = one unit is as long on x as on y) sets the height from the width, so the
   // default height is left out; a chart that would come out too tall is drawn narrower instead.
   const fixed = options.aspectRatio != null && options.height == null
+  let axes: Record<string, unknown> = {}
   const draw = (width: number) =>
     RawPlot.plot({
       width,
@@ -638,11 +667,20 @@ function plot(options: Record<string, unknown> = {}) {
       marginBottom: 40,
       grid: true,
       ...options,
+      ...axes,
       color: scheme ? color : { range: colors, ...color },
       style: { background: 'transparent', color: theme.text, fontFamily: theme.font, fontSize: '12px', overflow: 'visible', ...((options.style as object) ?? {}) },
     })
   const width = drawWidth()
   let chart = draw(width)
+  if (fixed) {
+    // At one scale, both axes get the same tick step too, unless the code set ticks itself.
+    const ticks = sameTicks(chart, options)
+    if (ticks) {
+      axes = ticks
+      chart = draw(width)
+    }
+  }
   const tall = fixed ? Number(chart.getAttribute?.('height') ?? (chart.querySelector?.('svg') as SVGElement | null)?.getAttribute('height')) : 0
   if (tall > MAX_SQUARE) {
     // The plot area shrinks in both directions alike; the margins stay.
