@@ -7,6 +7,7 @@ and tools to search the indexes and read pages, and decides what to look up.
 import base64
 import io
 import json
+import re
 import time
 import uuid
 from collections import defaultdict
@@ -305,6 +306,15 @@ class PastedImage(BaseModel):
     )
 
 
+# A visual's place in an earlier answer. The model sees a note instead: given the address, it
+# wrote one with a made-up id rather than call show_visual, and the chat had nothing to show.
+PAST_VISUAL = re.compile(r"!\[Visual\]\(/api/visuals/[0-9a-f]{32}\)")
+
+
+def past_visuals(text: str) -> str:
+    return PAST_VISUAL.sub("[A visual made with show_visual was shown here.]", text)
+
+
 class Turn(BaseModel):
     role: Literal["user", "assistant"]
     text: str
@@ -493,13 +503,14 @@ def build_messages(
         if turn.role == "assistant":
             if turn.quiz:
                 # The quiz as written, then how they did, on their side of the conversation.
-                written = "\n\n".join(filter(None, [turn.text.strip(), quiz_text(turn.quiz)]))
+                said = past_visuals(turn.text).strip()
+                written = "\n\n".join(filter(None, [said, quiz_text(turn.quiz)]))
                 messages.append({"role": "assistant", "content": [text_block(written)]})
                 results = results_text(turn.quiz)
                 if results:
                     messages.append({"role": "user", "content": [text_block(results)]})
             elif turn.text.strip() or turn.hints:
-                text = answer_text(turn.text, turn.hints)
+                text = answer_text(past_visuals(turn.text), turn.hints)
                 messages.append({"role": "assistant", "content": [text_block(text)]})
             continue
         content: list[dict[str, Any]] = []

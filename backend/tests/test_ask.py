@@ -670,3 +670,18 @@ def test_pasted_images_go_with_the_newest_question_only():
         {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "BBB"}}
     ]
     assert newest["content"][-1]["text"] == "Inverse?"
+
+
+def test_earlier_visuals_reach_the_model_as_a_note_not_an_address() -> None:
+    mark = "![Visual](/api/visuals/" + "a" * 32 + ")"
+    request = AskRequest(
+        topic="T",
+        messages=[
+            Turn(role="user", text="draw it"),
+            Turn(role="assistant", text=f"Here:\n\n{mark}\n\nDone."),
+            Turn(role="user", text="animate it"),
+        ],
+    )
+    said = build_messages(request)[1]["content"][0]["text"]
+    assert "/api/visuals/" not in said
+    assert "[A visual made with show_visual was shown here.]" in said
