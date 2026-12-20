@@ -4,6 +4,7 @@
   import { chatReserve } from './lib/chatWidth'
   import ChatPanel from './lib/ChatPanel.svelte'
   import ContextMenu, { type MenuItem } from './lib/ContextMenu.svelte'
+  import { downloadSource } from './lib/sourceDownload'
   import { confirmDeleteSource } from './lib/deleteSource'
   import DocControls from './lib/DocControls.svelte'
   import DocPane from './lib/DocPane.svelte'
@@ -396,6 +397,7 @@
     const name = workspace.docName(id)
     return [
       { label: 'Rename', icon: 'M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z', onselect: () => startTabRename(id) },
+      { label: 'Download', icon: 'M12 4v11M7 10l5 5 5-5M5 20h14', onselect: () => void downloadSource(workspace, id) },
       { label: 'Close', icon: 'M6 6l12 12M18 6L6 18', onselect: () => workspace.closeDoc(id) },
       {
         label: 'Delete',

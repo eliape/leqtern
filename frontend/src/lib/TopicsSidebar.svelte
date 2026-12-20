@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { askConfirm, showNotice } from './ask'
+  import { askConfirm } from './ask'
   import { confirmDeleteSource } from './deleteSource'
   import { tick } from 'svelte'
   import { slide } from 'svelte/transition'
@@ -10,8 +10,7 @@
   import { marquee } from './marquee'
   import { renderMaths } from './markdown'
   import { confirmDeleteTopic } from './deleteTopic'
-  import { fetchNote } from './api'
-  import { downloadNote, flushNotes } from './notes'
+  import { downloadSource } from './sourceDownload'
   import DiscussionsDialog from './DiscussionsDialog.svelte'
   import SourcesDialog from './SourcesDialog.svelte'
   import SourceFilterMenu from './SourceFilterMenu.svelte'
@@ -139,18 +138,6 @@
   const removeSource = (id: string, name: string) => confirmDeleteSource(workspace, id, name)
 
   const remove = (id: string, name: string) => confirmDeleteTopic(workspace, id, name)
-
-  /** Download a note as a Markdown file, with what was just typed in it. */
-  async function downloadSource(id: string) {
-    const serverId = workspace.indexing[id]?.serverId
-    if (!serverId) return
-    await flushNotes()
-    try {
-      downloadNote(workspace.docName(id), (await fetchNote(serverId)).text)
-    } catch (error) {
-      void showNotice(`Could not download the note (${error instanceof Error ? error.message : String(error)}).`)
-    }
-  }
 
   function openChat(topicId: string, chatId: string) {
     workspace.selectTopic(topicId)
@@ -577,19 +564,17 @@
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" /></svg>
                             Rename
                           </button>
-                          {#if workspace.docs[id]?.note}
-                            <button
-                              type="button"
-                              role="menuitem"
-                              onclick={() => {
-                                menuId = undefined
-                                void downloadSource(id)
-                              }}
-                            >
-                              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg>
-                              Download note
-                            </button>
-                          {/if}
+                                                    <button
+                            type="button"
+                            role="menuitem"
+                            onclick={() => {
+                              menuId = undefined
+                              void downloadSource(workspace, id)
+                            }}
+                          >
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg>
+                            Download
+                          </button>
                           <button
                             type="button"
                             role="menuitem"
