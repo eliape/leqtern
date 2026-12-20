@@ -38,3 +38,14 @@ export function progress(from: number, to: number, now: number) {
   if (from === to) return 1
   return Math.min(1, Math.max(0, (now - from) / (to - from)))
 }
+
+/**
+ * How far right to move the pages so they stay where they were with the chat closed. The
+ * chat takes `chatWidth` on the right, which moves the viewer's centre left by half that; the
+ * pages follow it back only as far as they still fit, keeping `margin` from the viewer's right
+ * edge. So a page with room beside the chat does not move, and a wider one moves just enough.
+ */
+export function centreShift(viewerWidth: number, chatWidth: number, pageWidth: number, margin: number) {
+  const slack = (viewerWidth - pageWidth - margin) / 2
+  return Math.max(0, Math.min(chatWidth / 2, slack))
+}
