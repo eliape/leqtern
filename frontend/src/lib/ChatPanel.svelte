@@ -1617,8 +1617,9 @@
     stroke-linejoin: round;
   }
   .stop svg {
-    width: 0.8rem;
-    height: 0.8rem;
+    /* Twice the first size, so the square is easy to see and hit while an answer arrives. */
+    width: 1.6rem;
+    height: 1.6rem;
     fill: currentColor;
     stroke: none;
   }
