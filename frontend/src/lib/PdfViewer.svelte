@@ -6,7 +6,7 @@
   import { type Capture, capture as captureContext, type Heading, headingSpot, headings, type Pick } from './context'
   import type { ReadingSpot } from './outline'
   import { chatReserve } from './chatWidth'
-  import { openingScale, progress } from './chatZoom'
+  import { centreShift, openingScale, progress } from './chatZoom'
   import { attachZoomGestures, type Origin } from './gestures'
   import { assetOptions, loadPdfjs } from './pdfjs'
   import { isClick, isOnSelection, NOT_PICKABLE, pickAtPoint, pickSelection } from './picking'
@@ -89,6 +89,7 @@
   }: Props = $props()
 
   let container: HTMLDivElement
+  let pages: HTMLDivElement
   let viewer = $state.raw<PDFViewer>()
 
   // Build the PDF.js viewer once, after the container is in the DOM.
@@ -106,6 +107,7 @@
         else if (followChat) openBesideChat(pdfViewer)
         else fitWidth(pdfViewer)
         if (startPage > 1 && startPage <= pdfViewer.pagesCount) pdfViewer.currentPageNumber = startPage
+        keepCentred()
         // A citation clicked while the PDF was still opening.
         if (pendingReveal) {
           const pick = pendingReveal
@@ -114,7 +116,10 @@
         }
       })
       eventBus.on('pagechanging', (e: { pageNumber: number }) => (page = e.pageNumber))
-      eventBus.on('scalechanging', (e: { scale: number }) => (scale = e.scale))
+      eventBus.on('scalechanging', (e: { scale: number }) => {
+        scale = e.scale
+        keepCentred()
+      })
       // PDF.js clears its page boxes when it re-renders them (on zoom, or when
       // scrolling back to a page), so put the markers back each time.
       eventBus.on('pagerendered', () => drawMarkers())
@@ -240,6 +245,7 @@
   $effect(() => {
     let lastWidth = container.clientWidth
     const observer = new ResizeObserver(() => {
+      keepCentred()
       const width = container.clientWidth
       const was = lastWidth
       lastWidth = width
@@ -260,6 +266,25 @@
     if (!shrunk && target >= viewer.currentScale - 0.005) return
     zoomTo(target)
     shrunk = { from, to: viewer.currentScale }
+  }
+
+  /**
+   * Keep the pages where they sit with the chat closed, centred in the window, while they fit
+   * beside the open chat: the chat narrows the viewer from the right, which would move them
+   * left. Padding on the left of the pages puts them back. Runs on every frame of the chat's
+   * slide, its resizing and window resizes (the observer above), and on zoom.
+   */
+  function keepCentred() {
+    if (!viewer?.pagesCount || !pages) return
+    // Whatever the window has on the viewer's right is the chat (0 when it floats over).
+    const chat = Math.max(0, document.documentElement.clientWidth - container.getBoundingClientRect().right)
+    let widest = 0
+    for (let i = 0; i < viewer.pagesCount; i++) {
+      const div = (viewer.getPageView(i) as { div?: HTMLElement } | undefined)?.div
+      if (div) widest = Math.max(widest, div.offsetWidth)
+    }
+    const shift = Math.round(centreShift(container.clientWidth, chat, widest, FIT_MARGIN))
+    pages.style.paddingLeft = shift ? `${2 * shift}px` : ''
   }
 
   // The pinned sidebar: the zoom before it came and the zoom it shrank to, and its slide under way.
@@ -627,7 +652,7 @@
   onpointerup={onPointerUp}
   oncontextmenu={onContextMenu}
 >
-  <div class="pdfViewer"></div>
+  <div class="pdfViewer" bind:this={pages}></div>
 </div>
 
 <style>

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { openingScale, progress, saveZoomFollowsChat, savedZoomFollowsChat } from './chatZoom'
+import { centreShift, openingScale, progress, saveZoomFollowsChat, savedZoomFollowsChat } from './chatZoom'
 
 describe('openingScale', () => {
   it('opens a little bigger than fits beside the chat', () => {
@@ -42,5 +42,23 @@ describe('the setting', () => {
     expect(savedZoomFollowsChat()).toBe(false)
     saveZoomFollowsChat(true)
     expect(savedZoomFollowsChat()).toBe(true)
+  })
+})
+
+describe('centreShift', () => {
+  it('moves the page back by half the chat when it fits beside it', () => {
+    expect(centreShift(1000, 400, 500, 40)).toBe(200)
+  })
+
+  it('moves only as far as the page still fits', () => {
+    expect(centreShift(1000, 400, 800, 40)).toBe(80)
+  })
+
+  it('does not move a page that fills the viewer', () => {
+    expect(centreShift(1000, 400, 990, 40)).toBe(0)
+  })
+
+  it('does not move with the chat closed', () => {
+    expect(centreShift(1400, 0, 500, 40)).toBe(0)
   })
 })
