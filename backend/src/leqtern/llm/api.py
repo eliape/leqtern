@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import anthropic
+import pydantic
 
 from ..sandbox import (
     CODE_CALLS,
@@ -40,6 +41,10 @@ DECLINED = "\n\n(The model declined to answer this.)"
 CUT_OFF = "\n\n(The answer was cut off because it got too long.)"
 # The key Cards keeps the call being written under.
 WRITING = "writing"
+# The 5.6 models can end structured output with this stop reason when it doesn't match the
+# schema (the SDK may then fail to parse it). Sending the same request again can succeed.
+SCHEMA_FAILED = "schema_enforcement_failed"
+MISSHAPEN = "The answer didn't come back in the expected shape. Try again."
 
 
 def translated(error: anthropic.APIError) -> LLMError:
@@ -65,6 +70,20 @@ def api_errors():
         yield
     except anthropic.APIError as error:
         raise translated(error) from error
+
+
+async def parse_checked(endpoint: Any, /, **request: Any) -> Any:
+    """messages.parse, sent once more if the output didn't match the schema."""
+    for attempt in range(2):
+        try:
+            response = await endpoint.parse(**request)
+        except pydantic.ValidationError:
+            if attempt:
+                raise LLMError(MISSHAPEN) from None
+            continue
+        if response.stop_reason != SCHEMA_FAILED:
+            return response
+    raise LLMError(MISSHAPEN)
 
 
 def replayable(content: list[Any]) -> list[Any]:
@@ -136,13 +155,14 @@ class ApiLLM:
         with api_errors():
             messages = self.client.beta.messages if "betas" in request else self.client.messages
             if not tools:
-                return await messages.parse(**request)
+                return await parse_checked(messages, **request)
             by_name = {t.name: t for t in tools}
             conversation: list[Any] = list(request.pop("messages"))
             response: Any = None
             for n in range(max_rounds):
                 began = time.monotonic()
-                response = await messages.parse(
+                response = await parse_checked(
+                    messages,
                     **request,
                     messages=conversation,
                     tools=[t.spec for t in tools],

@@ -229,7 +229,7 @@ async def test_answers_after_looking_things_up(topic, tmp_path) -> None:
     assert [c.tools for c in calls] == [["search"], ["read_pages"], []]
     assert [c.stop_reason for c in calls] == ["tool_use", "tool_use", "end_turn"]
     assert {(c.effort, c.mode, c.attached, c.turns) for c in calls} == {
-        ("low", "normal", "none", 1)
+        ("medium", "normal", "none", 1)
     }
     assert [c.first_text is not None for c in calls] == [False, False, True]
 
@@ -258,8 +258,8 @@ async def test_answers_stream_the_thinking_summary_at_the_chosen_effort(topic) -
     assert client.requests[1]["messages"][1]["content"][0].type == "thinking"
 
 
-async def test_effort_defaults_to_low() -> None:
-    assert AskRequest(topic="Calc", messages=[]).effort == "low"
+async def test_effort_defaults_to_medium() -> None:
+    assert AskRequest(topic="Calc", messages=[]).effort == "medium"
 
 
 async def test_bad_tool_calls_come_back_as_errors(topic) -> None:

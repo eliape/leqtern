@@ -32,16 +32,16 @@ describe('flashcard options', () => {
       count: 5,
       types: ['basic', 'cloze'],
       reverse: 'upgrade',
-      model: 'claude-opus-5-5',
+      model: 'claude-opus-5-6',
       effort: 'medium',
     })
-    saveFlashcardOptions({ count: 12, types: ['type_answer'], reverse: 'discard', model: 'claude-sonnet-5-5', effort: 'low' })
-    expect(savedFlashcardOptions()).toMatchObject({ count: 12, types: ['type_answer'], reverse: 'discard', model: 'claude-sonnet-5-5' })
+    saveFlashcardOptions({ count: 12, types: ['type_answer'], reverse: 'discard', model: 'claude-sonnet-5-6', effort: 'low' })
+    expect(savedFlashcardOptions()).toMatchObject({ count: 12, types: ['type_answer'], reverse: 'discard', model: 'claude-sonnet-5-6' })
   })
 
   it('drops saved values it does not know', () => {
     localStorage.setItem('leqtern.flashcards', JSON.stringify({ count: 80, types: ['essay'], model: 'gpt', effort: 'max' }))
-    expect(savedFlashcardOptions()).toMatchObject({ count: 20, types: ['basic', 'cloze'], model: 'claude-opus-5-5', effort: 'medium' })
+    expect(savedFlashcardOptions()).toMatchObject({ count: 20, types: ['basic', 'cloze'], model: 'claude-opus-5-6', effort: 'medium' })
   })
 
   it('keeps the count between 1 and 20', () => {

@@ -21,9 +21,9 @@ class Settings(BaseSettings):
     # Where uploaded PDFs, their indexes and the usage log are kept. A relative path is taken
     # from the backend folder.
     data_dir: Path = Path("data")
-    # The model that answers questions when the chat names none. claude-opus-5-5 writes
+    # The model that answers questions when the chat names none. claude-opus-5-6 writes
     # slightly better maths and costs over twice as much.
-    answer_model: str = "claude-sonnet-5-5"
+    answer_model: str = "claude-sonnet-5-6"
     # Whether answers may run Python in Anthropic's sandbox (api mode only). Off by default: it
     # was hardly used, and the tool's own instructions add to every question's prompt.
     code_execution: bool = False

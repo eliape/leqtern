@@ -49,10 +49,10 @@ from .visuals import VISUAL_TOOL, Visuals, visual_preview, visual_tool_run, with
 
 # The default answering model; ANSWER_MODEL in backend/.env overrides it. Sonnet costs well
 # under half what Opus does a question (2.7 against 6.5 cents in December 2026).
-MODEL = "claude-sonnet-5-5"
-# Low effort keeps thinking and lookups short, which is most of what an answer costs.
-# The reader can raise it in the chat.
-EFFORT = "low"
+MODEL = "claude-sonnet-5-6"
+# Medium effort: low kept thinking and lookups short, but gave Sonnet too little room. The
+# reader can change it in the chat.
+EFFORT = "medium"
 # Answers think adaptively and send a readable summary of it, which the chat shows above the
 # answer. The API never returns the raw thinking; without this the summary comes back empty.
 THINKING = {"type": "adaptive", "display": "summarized"}
@@ -338,7 +338,7 @@ class Turn(BaseModel):
 
 
 # The models the reader can pick in the chat.
-AnswerModel = Literal["claude-opus-5-5", "claude-sonnet-5-5"]
+AnswerModel = Literal["claude-opus-5-6", "claude-sonnet-5-6"]
 # How hard the model works on an answer: higher thinks longer and looks up more, at more cost.
 Effort = Literal["low", "medium", "high"]
 

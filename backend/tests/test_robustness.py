@@ -51,3 +51,34 @@ def test_deleting_a_topic_removes_damaged_copies(tmp_path):
     decks.delete("t1")
     registers.delete("t1")
     assert not list(decks.root.iterdir()) and not list(registers.root.iterdir())
+
+
+async def test_output_that_misses_the_schema_is_asked_for_once_more():
+    import pydantic
+    import pytest
+    from fakes import FakeIndexClient
+
+    from leqtern.llm.base import LLMError
+
+    class Shaped(pydantic.BaseModel):
+        n: int
+
+    stops = iter(["schema_enforcement_failed", "end_turn"])
+    client = FakeIndexClient(lambda _: Shaped(n=1))
+    plain = client.messages.parse
+
+    async def parse(**kwargs):
+        response = await plain(**kwargs)
+        response.stop_reason = next(stops)
+        return response
+
+    client.messages.parse = parse
+    response = await client.parse(model="m", max_tokens=10, messages=[], output_format=Shaped)
+    assert response.stop_reason == "end_turn" and len(client.requests) == 2
+
+    async def misshapen(**_):
+        Shaped.model_validate_json('{"n": ')
+
+    client.messages.parse = misshapen
+    with pytest.raises(LLMError):
+        await client.parse(model="m", max_tokens=10, messages=[], output_format=Shaped)

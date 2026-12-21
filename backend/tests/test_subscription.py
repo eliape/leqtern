@@ -27,7 +27,7 @@ class AssistantMessage(SimpleNamespace):
             message_id=id,
             content=content,
             stop_reason=stop_reason,
-            model="claude-opus-5-5",
+            model="claude-opus-5-6",
             usage={"input_tokens": 50, "output_tokens": 10, "cache_read_input_tokens": 400},
             parent_tool_use_id=None,
             error=None,
@@ -181,7 +181,7 @@ async def answer(llm: SubscriptionLLM, tools: list[Tool], rounds: list[Round], *
         ],
     )
     events = llm.converse(
-        model="claude-opus-5-5",
+        model="claude-opus-5-6",
         system=[{"type": "text", "text": "You teach.", "cache_control": {"type": "ephemeral"}}],
         messages=messages,
         effort="low",
@@ -227,7 +227,7 @@ async def test_an_answer_streams_runs_lookups_and_logs_each_call_on_the_plan(fak
     assert options["tools"] == []
     assert options["allowed_tools"] == ["mcp__leqtern__search"]
     assert options["setting_sources"] == []
-    assert options["effort"] == "low" and options["model"] == "claude-opus-5-5"
+    assert options["effort"] == "low" and options["model"] == "claude-opus-5-6"
     assert options["thinking"] == {"type": "adaptive", "display": "summarized"}
     # The earlier turns go as a transcript, the newest question as itself, without cache marks.
     [prompt] = fake.prompts
@@ -241,7 +241,7 @@ async def test_an_answer_streams_runs_lookups_and_logs_each_call_on_the_plan(fak
         (0, ["search"], False),
         (1, [], False),
     ]
-    call = call_from_response("answer", "claude-opus-5-5", rounds[0].response, 1.0)
+    call = call_from_response("answer", "claude-opus-5-6", rounds[0].response, 1.0)
     assert (call.billed, call.input, call.cache_read) == ("plan", 50, 400)
     assert rounds[1].first_text is not None and rounds[0].first_text is None
 

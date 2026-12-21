@@ -1,6 +1,6 @@
 import { backendError } from './api'
 import { type CitableDocs, renderMarkdown } from './markdown'
-import { EFFORTS, type EffortId, MODELS, type ModelId } from './models'
+import { EFFORTS, type EffortId, knownModel, MODELS, type ModelId } from './models'
 
 /** The kinds of Anki card Leqtern makes. The backend accepts exactly these (deck.py's CardType). */
 export type CardType = 'basic' | 'basic_reversed' | 'cloze' | 'type_answer'
@@ -122,7 +122,7 @@ export function savedFlashcardOptions(): FlashcardOptions {
       count: Number.isInteger(saved.count) ? clampCount(saved.count!) : DEFAULT_OPTIONS.count,
       types: types.length ? types : DEFAULT_OPTIONS.types,
       reverse: saved.reverse === 'discard' ? 'discard' : 'upgrade',
-      model: MODELS.find((m) => m.id === saved.model)?.id ?? DEFAULT_OPTIONS.model,
+      model: knownModel(saved.model) ?? DEFAULT_OPTIONS.model,
       effort: EFFORTS.find((e) => e.id === saved.effort)?.id ?? DEFAULT_OPTIONS.effort,
     }
   } catch {

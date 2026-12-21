@@ -109,12 +109,12 @@ describe('ChatPanel', () => {
   it('remembers the effort picked in its menu and sends it', async () => {
     const { workspace, panel } = setup()
     const menu = panel.getByRole('button', { name: /Effort/ })
-    expect(menu).toHaveTextContent('Low')
+    expect(menu).toHaveTextContent('Medium')
     await fireEvent.click(menu)
     await fireEvent.click(panel.getByRole('menuitemradio', { name: /High/ }))
     expect(panel.getByRole('button', { name: /Effort/ })).toHaveTextContent('High')
     expect(workspace.answerEffort).toBe('high')
-    expect(localStorage.getItem('leqtern.effort')).toBe('high')
+    expect(localStorage.getItem('leqtern.answerEffort')).toBe('high')
   })
 
   it('stops an answer and puts the question back in the box', async () => {
@@ -177,10 +177,10 @@ describe('ChatPanel', () => {
   })
 
   it('picks the answering model from a menu below the question box and remembers it', async () => {
-    setModel('claude-opus-5-5')
+    setModel('claude-opus-5-6')
     const { workspace, panel } = setup()
-    const picker = panel.getByRole('button', { name: 'Model: Opus 5.5' })
-    expect(workspace.answerModel).toBe('claude-opus-5-5')
+    const picker = panel.getByRole('button', { name: 'Model: Opus 5.6' })
+    expect(workspace.answerModel).toBe('claude-opus-5-6')
     // The menu sits below the question box; the send arrow stays inside it.
     const box = panel.getByLabelText('Ask a question').closest('form')!
     expect(box).toContainElement(panel.getByRole('button', { name: 'Send' }))
@@ -188,17 +188,17 @@ describe('ChatPanel', () => {
 
     await fireEvent.click(picker)
     const items = within(panel.getByRole('menu', { name: 'Model' })).getAllByRole('menuitemradio')
-    expect(items.map((i) => i.textContent?.trim())).toEqual(['Opus 5.5', 'Sonnet 5.5'])
+    expect(items.map((i) => i.textContent?.trim())).toEqual(['Opus 5.6', 'Sonnet 5.6'])
     // Like the topic menu, but without icons.
     expect(items.every((i) => !i.querySelector('svg'))).toBe(true)
     await fireEvent.click(items[1])
-    expect(workspace.answerModel).toBe('claude-sonnet-5-5')
-    expect(localStorage.getItem('leqtern.answerModel')).toBe('claude-sonnet-5-5')
-    expect(panel.getByRole('button', { name: 'Model: Sonnet 5.5' })).toBeInTheDocument()
+    expect(workspace.answerModel).toBe('claude-sonnet-5-6')
+    expect(localStorage.getItem('leqtern.answerModel')).toBe('claude-sonnet-5-6')
+    expect(panel.getByRole('button', { name: 'Model: Sonnet 5.6' })).toBeInTheDocument()
     // The cursor goes back to the question box, so Enter sends instead of reopening the menu,
     // even when the pick leaves the model as it was.
     expect(panel.getByLabelText('Ask a question')).toHaveFocus()
-    await fireEvent.click(panel.getByRole('button', { name: 'Model: Sonnet 5.5' }))
+    await fireEvent.click(panel.getByRole('button', { name: 'Model: Sonnet 5.6' }))
     await fireEvent.click(within(panel.getByRole('menu', { name: 'Model' })).getAllByRole('menuitemradio')[1])
     expect(panel.getByLabelText('Ask a question')).toHaveFocus()
     localStorage.removeItem('leqtern.answerModel')

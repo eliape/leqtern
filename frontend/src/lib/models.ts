@@ -1,23 +1,34 @@
 /** The models the chat offers. The backend accepts exactly these (ask.py's AnswerModel). */
 export const MODELS = [
-  { id: 'claude-opus-5-5', name: 'Opus 5.5', hint: 'Best answers' },
-  { id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', hint: 'Faster, about half the cost' },
+  { id: 'claude-opus-5-6', name: 'Opus 5.6', hint: 'Best answers' },
+  { id: 'claude-sonnet-5-6', name: 'Sonnet 5.6', hint: 'Faster, about half the cost' },
 ] as const
 
 export type ModelId = (typeof MODELS)[number]['id']
 
 /** Sonnet answers for well under half what Opus costs; Opus stays a pick away in the menu. */
-export const DEFAULT_MODEL: ModelId = 'claude-sonnet-5-5'
+export const DEFAULT_MODEL: ModelId = 'claude-sonnet-5-6'
 
 // Named anew when Sonnet became the default (December 2026), so a pick of Opus from before
 // doesn't carry over: the app starts on Sonnet once, and picks from then on are remembered.
 const KEY = 'leqtern.answerModel'
 
+// Picks saved before the 5.6 models came out (December 2026) move to the same model's 5.6.
+const RENAMED: Record<string, ModelId> = {
+  'claude-opus-5-5': 'claude-opus-5-6',
+  'claude-sonnet-5-5': 'claude-sonnet-5-6',
+}
+
+/** A saved model id as one the menu offers, or undefined if it is none of them. */
+export function knownModel(id: unknown): ModelId | undefined {
+  if (typeof id !== 'string') return undefined
+  return MODELS.find((m) => m.id === (RENAMED[id] ?? id))?.id
+}
+
 /** The model picked last time in this browser, or the default. */
 export function savedModel(): ModelId {
   try {
-    const id = localStorage.getItem(KEY)
-    return MODELS.find((m) => m.id === id)?.id ?? DEFAULT_MODEL
+    return knownModel(localStorage.getItem(KEY)) ?? DEFAULT_MODEL
   } catch {
     return DEFAULT_MODEL
   }
@@ -40,15 +51,20 @@ export const EFFORTS = [
 
 export type EffortId = (typeof EFFORTS)[number]['id']
 
-const EFFORT_KEY = 'leqtern.effort'
+/** Medium since the 5.6 models (December 2026); low gave Sonnet too little room to think. */
+export const DEFAULT_EFFORT: EffortId = 'medium'
 
-/** The effort picked last time in this browser, or low. */
+// Named anew when medium became the default, so an earlier pick of low doesn't carry over: the
+// app starts on medium once, and picks from then on are remembered.
+const EFFORT_KEY = 'leqtern.answerEffort'
+
+/** The effort picked last time in this browser, or the default. */
 export function savedEffort(): EffortId {
   try {
     const id = localStorage.getItem(EFFORT_KEY)
-    return EFFORTS.find((e) => e.id === id)?.id ?? EFFORTS[0].id
+    return EFFORTS.find((e) => e.id === id)?.id ?? DEFAULT_EFFORT
   } catch {
-    return EFFORTS[0].id
+    return DEFAULT_EFFORT
   }
 }
 

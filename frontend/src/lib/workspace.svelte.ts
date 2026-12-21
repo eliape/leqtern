@@ -1379,7 +1379,7 @@ export class Workspace {
       settings: {
         theme: settings.theme,
         answerModel: settings.model,
-        effort: settings.effort,
+        answerEffort: settings.effort,
         zoomFollowsChat: settings.zoomFollowsChat,
         hideQuizChoices: quizMask.hideChoices,
         typedQuizShare: quizTyped.share,

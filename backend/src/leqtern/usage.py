@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 # are 1.25x input for the 5-minute cache and 2x for the 1-hour one.
 # Haiku 5.5 costs 5x more for prompts over 100K tokens; indexing stays under that.
 PRICES: dict[str, dict[str, float]] = {
+    "claude-opus-5-6": {"input": 4.00, "output": 20.00, "cache_read": 0.20},
+    "claude-sonnet-5-6": {"input": 2.00, "output": 10.00, "cache_read": 0.10},
     "claude-opus-5-5": {"input": 4.00, "output": 20.00, "cache_read": 0.20},
     "claude-sonnet-5-5": {"input": 2.00, "output": 10.00, "cache_read": 0.10},
     "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cache_read": 0.01},
