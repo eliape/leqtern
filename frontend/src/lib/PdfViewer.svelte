@@ -283,7 +283,7 @@
       const div = (viewer.getPageView(i) as { div?: HTMLElement } | undefined)?.div
       if (div) widest = Math.max(widest, div.offsetWidth)
     }
-    const shift = Math.round(centreShift(container.clientWidth, chat, widest, FIT_MARGIN))
+    const shift = Math.round(centreShift(container.clientWidth, chat, chatReserve(), widest, FIT_MARGIN))
     pages.style.paddingLeft = shift ? `${2 * shift}px` : ''
   }
 
