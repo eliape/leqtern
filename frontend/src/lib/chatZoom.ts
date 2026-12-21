@@ -42,10 +42,16 @@ export function progress(from: number, to: number, now: number) {
 /**
  * How far right to move the pages so they stay where they were with the chat closed. The
  * chat takes `chatWidth` on the right, which moves the viewer's centre left by half that; the
- * pages follow it back only as far as they still fit, keeping `margin` from the viewer's right
- * edge. So a page with room beside the chat does not move, and a wider one moves just enough.
+ * pages follow it back only as far as they still fit beside the open chat (`openWidth` wide),
+ * keeping `margin` from the viewer's right edge. While the chat slides, the shift grows with
+ * it, so a page that must move moves along with the chat from the start, as far as it will
+ * have to in the end, rather than waiting for the chat to reach it.
  */
-export function centreShift(viewerWidth: number, chatWidth: number, pageWidth: number, margin: number) {
-  const slack = (viewerWidth - pageWidth - margin) / 2
-  return Math.max(0, Math.min(chatWidth / 2, slack))
+export function centreShift(viewerWidth: number, chatWidth: number, openWidth: number, pageWidth: number, margin: number) {
+  if (chatWidth <= 0 || openWidth <= 0) return 0
+  const along = Math.min(1, chatWidth / openWidth)
+  // The viewer's width once the chat is fully open.
+  const openViewer = viewerWidth + chatWidth - Math.max(openWidth, chatWidth)
+  const slack = (openViewer - pageWidth - margin) / 2
+  return along * Math.max(0, Math.min(Math.max(openWidth, chatWidth) / 2, slack))
 }

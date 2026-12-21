@@ -47,18 +47,27 @@ describe('the setting', () => {
 
 describe('centreShift', () => {
   it('moves the page back by half the chat when it fits beside it', () => {
-    expect(centreShift(1000, 400, 500, 40)).toBe(200)
+    expect(centreShift(1000, 400, 400, 500, 40)).toBe(200)
   })
 
   it('moves only as far as the page still fits', () => {
-    expect(centreShift(1000, 400, 800, 40)).toBe(80)
+    expect(centreShift(1000, 400, 400, 800, 40)).toBe(80)
   })
 
   it('does not move a page that fills the viewer', () => {
-    expect(centreShift(1000, 400, 990, 40)).toBe(0)
+    expect(centreShift(1000, 400, 400, 990, 40)).toBe(0)
   })
 
   it('does not move with the chat closed', () => {
-    expect(centreShift(1400, 0, 500, 40)).toBe(0)
+    expect(centreShift(1400, 0, 400, 500, 40)).toBe(0)
+  })
+
+  it('moves a page that has to move along with the chat from the start of its slide', () => {
+    // Halfway open: the viewer is 1200 wide, 1000 once open, where the shift will be 80.
+    expect(centreShift(1200, 200, 400, 800, 40)).toBe(40)
+  })
+
+  it('keeps a page that fits still all through the slide', () => {
+    expect(centreShift(1200, 200, 400, 500, 40)).toBe(100)
   })
 })
