@@ -370,12 +370,15 @@ function slider({ label, min = 0, max = 1, step, value, format, play = false, du
   }
   function start() {
     let last = performance.now()
+    // The position is kept here, not read back from the slider: the slider rounds to its step,
+    // and a frame's move smaller than half a step (slow speeds, 120 Hz screens) was undone.
+    let at = +input.value
     const tick = (now: number) => {
       const span = max - min
-      let next = +input.value + (span * speed * (now - last)) / 1000 / duration
+      at += (span * speed * (now - last)) / 1000 / duration
       last = now
-      if (next > max) next = min + ((next - min) % span)
-      input.value = String(next)
+      if (at > max) at = min + ((at - min) % span)
+      input.value = String(at)
       show()
       redraw()
       playing = requestAnimationFrame(tick)
