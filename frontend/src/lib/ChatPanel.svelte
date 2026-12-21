@@ -1023,10 +1023,20 @@
     display: block;
     overflow-x: auto;
   }
+  /* Cells break only between words: the message's overflow-wrap: anywhere let the table squeeze
+     short columns down to a letter or two ("Proble|m"). A table too wide for the chat scrolls instead. */
   .markdown :global(th),
   .markdown :global(td) {
+    overflow-wrap: break-word;
     border: 1px solid var(--border);
-    padding: 0.25em 0.5em;
+    padding: 0.35em 0.6em;
+    text-align: left;
+    vertical-align: top;
+    line-height: 1.5;
+  }
+  .markdown :global(th) {
+    font-weight: 600;
+    background: var(--hover);
   }
   .markdown :global(a) {
     color: var(--accent);
