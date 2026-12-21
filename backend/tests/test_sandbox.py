@@ -97,6 +97,6 @@ def test_code_runs_are_logged() -> None:
         ),
         stop_reason="end_turn",
     )
-    call = call_from_response("answer", "claude-opus-5-5", response, 1.0)
+    call = call_from_response("answer", "claude-opus-5-6", response, 1.0)
     assert call.code_runs == 2
     assert UsageLog(None).record(call).code_runs == 2

@@ -12,8 +12,8 @@ The v1 plan, scope and build order are in [docs/v1-scope.md](docs/v1-scope.md).
 - **Two cursor tools** in the PDF toolbar, remembered per topic. *Select* works like any PDF reader. *Click to ask* attaches whatever you click or select to the chat, sent as an image so scans and equations work.
 - **Right-click** a spot or selection for *Ask*, *Socratic* or *Quiz me*. Each attaches it and opens the chat so you can say what to focus on.
 - **Three modes**, picked under the question box: *Normal* answers, *Socratic* asks you leading questions instead of explaining, and *Quiz* writes a multiple-choice quiz you click through. The quiz ends with your results and, if there is room to improve, a short tip on what to review. Later answers and quizzes build on those results.
-- **Model menu** under the question box: Claude Opus 5.5 or the cheaper Claude Sonnet 5.5 (about half the cost per question). The browser remembers it.
-- **Effort menu** right of the model menu: Low (default), Medium or High. Higher thinks longer and looks up more, so answers and quizzes are slower and cost more. The browser remembers it.
+- **Model menu** under the question box: Claude Opus 5.6 or the cheaper Claude Sonnet 5.6 (about half the cost per question). The browser remembers it.
+- **Effort menu** right of the model menu: Low, Medium (default) or High. Higher thinks longer and looks up more, so answers and quizzes are slower and cost more. The browser remembers it.
 - **Thinking**: a "Thought for Ns" line above an answer opens a summary of what the model thought about (the API returns a summary, not the raw thinking).
 - **Document index.** Each PDF you add is indexed in the background by a cheap model. Answers use it to search, browse the outline and read pages across the whole topic, not just the page you are on.
 - **Scope and conventions.** Each topic's ⋮ menu has a place to write what the topic covers and what you study it for (a course syllabus, "Chapters 1-6, exam in December") and the conventions answers should follow ("j is the imaginary unit"). Both go with every answer, quiz and flashcard in that topic.
@@ -75,7 +75,7 @@ uv run python -m leqtern.evaluate questions.json book.pdf scanned-book.pdf paper
 
 `make costs` sums up what the API has cost from that log: per question (straight answers and those with lookups), per quiz, for indexing each PDF, and per day. It also shows how often answers read from the prompt cache and how much they wrote to it that nothing read, the median wait for an answer's first text, and any answers cut off or answered by a fallback model. Narrow it with `make costs ARGS="--since 2026-10-10"` or `ARGS="--days 1"`, and split questions with `ARGS="--by effort"` (or `mode`, `attached`, `lookups`, `history`). Questions asked before 2026-10-16 show up as "unknown" in those splits.
 
-The evaluation above uses `ANSWER_MODEL` from `backend/.env` instead of the model menu (default `claude-sonnet-5-5`), so set `ANSWER_MODEL=claude-opus-5-5` and run it again to compare.
+The evaluation above uses `ANSWER_MODEL` from `backend/.env` instead of the model menu (default `claude-sonnet-5-6`), so set `ANSWER_MODEL=claude-opus-5-6` and run it again to compare.
 
 ## Tests and checks
 

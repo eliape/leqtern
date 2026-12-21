@@ -452,7 +452,7 @@ async def test_making_cards_drops_duplicates_of_the_deck_and_keeps_the_count(tmp
             Toolbox(None, []),  # type: ignore[arg-type]
             Register(),
             Services(decks, NoEmbedder()),
-            "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
         )
     )
     result = events[-1]
@@ -464,7 +464,7 @@ async def test_making_cards_drops_duplicates_of_the_deck_and_keeps_the_count(tmp
     [dropped] = result["filtered"]
     assert dropped["status"] == "duplicate" and dropped["match"]["id"] == old.id
     sent = fake.requests[0]
-    assert sent["model"] == "claude-sonnet-5-5"
+    assert sent["model"] == "claude-sonnet-5-6"
     assert sent["output_format"] is WrittenCards
     assert "What is entropy?" in json.dumps(sent["messages"])
 
@@ -512,7 +512,7 @@ async def test_lookups_are_reported_and_the_reverse_of_a_deck_card_upgrades_it(t
             ),
             Register(),
             Services(decks, embedder),
-            "claude-opus-5-5",
+            "claude-opus-5-6",
         )
     )
     steps = [e["text"] for e in events if e["type"] == "step"]

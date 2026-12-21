@@ -630,10 +630,10 @@ describe('Workspace.ask', () => {
     }
     topic.draft = 'one'
     await ws.ask(topic.id, undefined, stream)
-    ws.answerModel = 'claude-sonnet-5-5'
+    ws.answerModel = 'claude-sonnet-5-6'
     topic.draft = 'two'
     await ws.ask(topic.id, undefined, stream)
-    expect(models).toEqual([undefined, 'claude-sonnet-5-5'])
+    expect(models).toEqual([undefined, 'claude-sonnet-5-6'])
   })
 
   it("sends the reader's own instructions with every question, and saves them", async () => {
@@ -1875,22 +1875,22 @@ describe('Settings in the saved workspace', () => {
   it('saves the settings with the workspace and brings them back in another browser', async () => {
     const { settings, setModel, setTheme } = await import('./settings.svelte')
     const { quizMask, setHideQuizChoices } = await import('./quizMask.svelte')
-    setModel('claude-sonnet-5-5')
+    setModel('claude-sonnet-5-6')
     setTheme('dark')
     setHideQuizChoices(false)
     const ws = new Workspace()
     ws.setIndexTitles(false)
     const saved = JSON.parse(JSON.stringify(ws.snapshot()))
-    expect(saved.settings).toMatchObject({ answerModel: 'claude-sonnet-5-5', theme: 'dark', hideQuizChoices: false, sourceNames: 'file' })
+    expect(saved.settings).toMatchObject({ answerModel: 'claude-sonnet-5-6', theme: 'dark', hideQuizChoices: false, sourceNames: 'file' })
 
     // Another browser, with its own picks, takes the saved ones.
-    setModel('claude-opus-5-5')
+    setModel('claude-opus-5-6')
     setTheme('light')
     setHideQuizChoices(true)
     const other = new Workspace()
     other.setIndexTitles(true)
-    other.restore({ ...saved, settings: { ...saved.settings, effort: 'nonsense' } })
-    expect(settings.model).toBe('claude-sonnet-5-5')
+    other.restore({ ...saved, settings: { ...saved.settings, answerEffort: 'nonsense' } })
+    expect(settings.model).toBe('claude-sonnet-5-6')
     expect(settings.theme).toBe('dark')
     expect(settings.effort).not.toBe('nonsense')
     expect(quizMask.hideChoices).toBe(false)
@@ -1899,11 +1899,23 @@ describe('Settings in the saved workspace', () => {
     setHideQuizChoices(true)
   })
 
+  it('moves a saved 5.5 model to its 5.6 and leaves out an effort saved before medium was the default', async () => {
+    const { settings, setEffort, setModel } = await import('./settings.svelte')
+    setModel('claude-sonnet-5-6')
+    setEffort('medium')
+    const ws = new Workspace()
+    const saved = JSON.parse(JSON.stringify(ws.snapshot()))
+    ws.restore({ ...saved, settings: { answerModel: 'claude-opus-5-5', effort: 'low' } })
+    expect(settings.model).toBe('claude-opus-5-6')
+    expect(settings.effort).toBe('medium')
+    setModel('claude-sonnet-5-6')
+  })
+
   it('leaves out a model saved before Sonnet became the default', async () => {
     const { settings, setModel } = await import('./settings.svelte')
-    setModel('claude-sonnet-5-5')
+    setModel('claude-sonnet-5-6')
     const ws = new Workspace()
-    ws.restore({ ...JSON.parse(JSON.stringify(ws.snapshot())), settings: { model: 'claude-opus-5-5' } })
-    expect(settings.model).toBe('claude-sonnet-5-5')
+    ws.restore({ ...JSON.parse(JSON.stringify(ws.snapshot())), settings: { model: 'claude-opus-5-6' } })
+    expect(settings.model).toBe('claude-sonnet-5-6')
   })
 })
