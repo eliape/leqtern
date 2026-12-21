@@ -73,9 +73,11 @@
   const openAt = untrack(() => startPage)
   const openZoom = untrack(() => startZoom)
 
-  // Report the page as the reader scrolls.
+  // Report the page as the reader scrolls. `page` is read outside untrack so that each new
+  // page runs this again (read inside, only the page count did, so the saved page stayed put).
   $effect(() => {
-    if (pageCount) untrack(() => onpagechange?.(page))
+    const current = page
+    if (pageCount) untrack(() => onpagechange?.(current))
   })
 
   /** Move an element into another one (and take it out again when it goes away). */
