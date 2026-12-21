@@ -70,22 +70,25 @@ export function lineDiff(before: string, after: string): DiffLine[] {
   return lines
 }
 
-/** A file name for downloading a note. */
-export function noteFileName(name: string): string {
-  const base = name.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Note'
-  return /\.md$/i.test(base) ? base : `${base}.md`
+/** A safe file name for a download, ending in `.ext` (`fallback` if the name has nothing left). */
+export function downloadFileName(name: string, ext: string, fallback: string): string {
+  const base = name.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || fallback
+  return base.toLowerCase().endsWith(`.${ext}`) ? base : `${base}.${ext}`
 }
 
-/** Save a note's text as a Markdown file, through the browser's download. */
-export function downloadNote(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }))
+/** A file name for downloading a note. */
+export const noteFileName = (name: string) => downloadFileName(name, 'md', 'Note')
+
+/** Save a file through the browser's download, from a URL or from bytes in hand. */
+export function saveDownload(fileName: string, from: string | Blob) {
+  const url = typeof from === 'string' ? from : URL.createObjectURL(from)
   const link = document.createElement('a')
   link.href = url
-  link.download = noteFileName(name)
+  link.download = fileName
   document.body.append(link)
   link.click()
   link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  if (typeof from !== 'string') setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 /**
