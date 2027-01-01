@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { NoteEdit } from './api'
 import { renderMarkdown } from './markdown'
-import { lineDiff, noteFileName, noteSections, noteTitle } from './notes'
+import { lineDiff, noteFileName, noteSections, noteTitle, toggleTask } from './notes'
 import { ongoing, stepLabel } from './steps'
 import { askRequest, chatOf, Workspace } from './workspace.svelte'
 
@@ -152,4 +152,15 @@ it('replaces the writing step with the edit once it is made', async () => {
   const answer = chatOf(topic).messages.at(-1)!
   expect(answer.steps).toEqual(['Read lecture 9.pdf, p. 3'])
   expect(answer.edits).toHaveLength(1)
+})
+
+describe('toggleTask', () => {
+  it('ticks and unticks the nth task line, skipping code and display maths', () => {
+    const text = '- [ ] one\n```\n- [ ] code\n```\n$$\n- [ ] maths\n$$\n  * [x] two\n3. [ ] three'
+    expect(toggleTask(text, 0)).toBe(text.replace('- [ ] one', '- [x] one'))
+    expect(toggleTask(text, 1)).toBe(text.replace('* [x] two', '* [ ] two'))
+    expect(toggleTask(text, 2)).toBe(text.replace('3. [ ] three', '3. [x] three'))
+    expect(toggleTask(text, 3)).toBeUndefined()
+    expect(toggleTask('- [ ]x not a task\n- [x]', 0)).toBeUndefined()
+  })
 })

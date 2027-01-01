@@ -31,6 +31,35 @@ export function noteSections(text: string): NoteSection[] {
   return found.map((s, i) => ({ number: i + 1, level: s.level, title: s.title, text: s.lines.join('\n').replace(/^\n+|\n+$/g, '') }))
 }
 
+const TASK = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\])(?= )/
+
+/**
+ * Tick or untick the `index`th task line ("- [ ] …", "- [x] …") of a piece of note text,
+ * counting as the rendered note does: not inside code blocks or display maths.
+ */
+export function toggleTask(text: string, index: number): string | undefined {
+  const lines = text.split('\n')
+  let fence: string | undefined
+  let maths = false
+  let seen = 0
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    if (fence === undefined && !maths) {
+      const task = TASK.exec(line)
+      if (task && seen++ === index) {
+        lines[i] = task[1] + (task[2] === ' ' ? 'x' : ' ') + task[3] + line.slice(task[0].length)
+        return lines.join('\n')
+      }
+    }
+    const opened = FENCE.exec(line)
+    if (fence !== undefined) {
+      if (opened && opened[1] === fence) fence = undefined
+    } else if (opened && !maths) fence = opened[1]
+    else if ((line.match(/\$\$/g)?.length ?? 0) % 2 === 1) maths = !maths
+  }
+  return undefined
+}
+
 /** A note's name from its text: its first # heading, if it has one. */
 export function noteTitle(text: string): string | undefined {
   return noteSections(text).find((s) => s.level === 1)?.title

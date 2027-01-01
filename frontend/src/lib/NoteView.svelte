@@ -3,7 +3,7 @@
   import { BackendError, fetchNote, saveNote } from './api'
   import type { Capture, Heading, Pick } from './context'
   import { renderMarkdown, selectedMarkdown } from './markdown'
-  import { noteSections, onFlush } from './notes'
+  import { noteSections, onFlush, toggleTask } from './notes'
   import type { ReadingSpot } from './outline'
   import type { Tool } from './tools'
   import type { Workspace } from './workspace.svelte'
@@ -46,7 +46,24 @@
   let flashed = $state<number>()
 
   const sections = $derived(noteSections(text))
-  const rendered = $derived(sections.map((s) => renderMarkdown(s.text)))
+  // Task lists ("- [ ] …") render as checkboxes, which can be ticked in the note (not in answers).
+  const rendered = $derived(sections.map((s) => renderMarkdown(s.text).replaceAll(' disabled="" type="checkbox"', ' type="checkbox"')))
+
+  /** Ticking a task box flips its "[ ]" in the note's text, and saves straight away. */
+  function onTaskClick(event: MouseEvent) {
+    const box = event.target
+    if (!(box instanceof HTMLInputElement) || box.type !== 'checkbox') return
+    const section = box.closest<HTMLElement>('[data-section]')
+    const n = Number(section?.dataset.section)
+    const target = sections[n - 1]
+    if (!section || !target) return
+    const index = [...section.querySelectorAll('input[type=checkbox]')].indexOf(box)
+    const changed = toggleTask(target.text, index)
+    if (changed === undefined) return event.preventDefault()
+    const at = offsets()[n - 1]
+    typed(text.slice(0, at) + changed + text.slice(at + target.text.length))
+    void flush()
+  }
 
   async function load() {
     if (!serverId) return
@@ -369,7 +386,7 @@
     ></textarea>
   {:else}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="scroller" class:ask={tool === 'ask'} bind:this={scroller} onscroll={onScroll} oncontextmenu={onContextMenu} onpointerup={onPointerUp}>
+    <div class="scroller" class:ask={tool === 'ask'} bind:this={scroller} onscroll={onScroll} oncontextmenu={onContextMenu} onpointerup={onPointerUp} onclick={onTaskClick}>
       <article class="note-body">
         {#each sections as section, i (i)}
           <section data-section={section.number} class:flash={flashed === section.number}>{@html rendered[i]}</section>
