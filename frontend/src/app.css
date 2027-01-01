@@ -348,3 +348,16 @@ body {
     -webkit-text-fill-color: currentColor;
   }
 }
+
+/* Task lists ("- [ ] …") in notes and answers: the box takes the bullet's place. Notes can tick them. */
+:is(.markdown, .note-body) li:has(> input[type='checkbox']:first-child) {
+  list-style: none;
+}
+:is(.markdown, .note-body) li > input[type='checkbox']:first-child {
+  margin: 0 0.5em 0 -1.4em;
+  vertical-align: -0.1em;
+  accent-color: var(--accent);
+}
+:is(.markdown, .note-body) li > input[type='checkbox']:enabled {
+  cursor: pointer;
+}

@@ -196,7 +196,8 @@ EDIT_NOTE_TOOL: dict[str, Any] = {
         "and text. append adds text at the end of a note. replace_section replaces one section "
         "(by its number from get_outline or read_pages) with text that includes its heading "
         "line; empty text deletes the section. Write Markdown with #, ## and ### headings and "
-        "LaTeX maths ($...$, $$...$$). The reader sees each edit in the chat and can undo it."
+        "LaTeX maths ($...$, $$...$$); to-do items as task lines (- [ ] ...), which the reader "
+        "can tick. The reader sees each edit in the chat and can undo it."
     ),
     "input_schema": {
         "type": "object",
